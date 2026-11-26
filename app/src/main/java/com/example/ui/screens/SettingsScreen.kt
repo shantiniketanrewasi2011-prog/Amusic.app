@@ -1,0 +1,591 @@
+package com.example.ui.screens
+
+import android.os.Build
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.local.AmusicSettings
+import com.example.model.AccentPalette
+import com.example.model.AppThemeMode
+import com.example.model.AudioQualityTier
+import com.example.model.CatalogProvider
+import com.example.model.PlayerStyle
+import com.example.model.RepeatModeOption
+import com.example.model.SleepTimerOption
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    settings: AmusicSettings,
+    activeSleepTimer: SleepTimerOption,
+    sleepTimerRemainingSec: Int,
+    onSetThemeMode: (AppThemeMode) -> Unit,
+    onSetDynamicColor: (Boolean) -> Unit,
+    onSetAccentPalette: (AccentPalette) -> Unit,
+    onSetPlayerStyle: (PlayerStyle) -> Unit,
+    onSetCatalogProvider: (CatalogProvider) -> Unit,
+    onSetAutoSkipOnError: (Boolean) -> Unit,
+    onSetShowQualityBadge: (Boolean) -> Unit,
+    onSetRepeatMode: (RepeatModeOption) -> Unit,
+    onSetAutoCreateQueue: (Boolean) -> Unit,
+    onSetSleepTimer: (SleepTimerOption) -> Unit,
+    onSetAudioQuality: (AudioQualityTier) -> Unit = {},
+    onSetResumeLastSession: (Boolean) -> Unit = {},
+    onSetSleepTimerFadeOut: (Boolean) -> Unit = {},
+    onOpenHdSoundStudio: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var showDevModal by remember { mutableStateOf(false) }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("settings_screen"),
+        contentPadding = PaddingValues(16.dp, 14.dp, 16.dp, 160.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        item {
+            Text(
+                text = "Settings & Theme",
+                style = MaterialTheme.typography.headlineLarge,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        // Featured Developer Card: Ayush Raj
+        item {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable { showDevModal = true }
+                    .testTag("developer_ayush_raj_card")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.14f)
+                                )
+                            )
+                        )
+                        .padding(20.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.amusic_logo),
+                            contentDescription = "Amusic Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "DEVELOPED BY",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Ayush Raj",
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Creator & Lead Android Architect · Amusic v1.0",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.Code,
+                            contentDescription = "About developer Ayush Raj",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Appearance & Material You
+        item {
+            SettingsGroupCard(
+                title = "Appearance & Material You",
+                icon = Icons.Filled.Palette
+            ) {
+                Text(
+                    text = "Theme Mode",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = settings.themeMode == mode,
+                            onClick = { onSetThemeMode(mode) },
+                            label = { Text(mode.title) },
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("theme_chip_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    SettingsSwitchRow(
+                        title = "Material You Dynamic Color",
+                        subtitle = "Adapt Amusic colors from your wallpaper",
+                        checked = settings.dynamicColor,
+                        onCheckedChange = onSetDynamicColor
+                    )
+                }
+
+                if (!settings.dynamicColor || Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "Accent Palette",
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        AccentPalette.entries.forEach { palette ->
+                            val selected = settings.accentPalette == palette
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(palette.hex))
+                                    .border(
+                                        width = if (selected) 3.dp else 0.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else Color.Transparent,
+                                        shape = CircleShape
+                                    )
+                                    .clickable { onSetAccentPalette(palette) }
+                                    .testTag("accent_swatch_${palette.name.lowercase()}"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = "${palette.title} selected",
+                                        tint = Color.Black
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Player Style (Echo Dual Player Layout)
+        item {
+            SettingsGroupCard(
+                title = "Now Playing Layout",
+                icon = Icons.Filled.GraphicEq
+            ) {
+                PlayerStyle.entries.forEach { style ->
+                    val selected = settings.playerStyle == style
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSetPlayerStyle(style) }
+                            .testTag("player_style_${style.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(style.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    style.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Full HD Sound & Audio Quality
+        item {
+            SettingsGroupCard(
+                title = "Full HD Sound & Audio Engine",
+                icon = Icons.Filled.HighQuality
+            ) {
+                AudioQualityTier.entries.forEach { tier ->
+                    val selected = settings.audioQuality == tier
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSetAudioQuality(tier) }
+                            .testTag("settings_quality_${tier.name.lowercase()}")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(tier.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    tier.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Selected quality",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                Button(
+                    onClick = onOpenHdSoundStudio,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_open_hd_studio_btn")
+                ) {
+                    Icon(Icons.Filled.HighQuality, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Open HD Sound Studio (EQ, Bass, 3D)")
+                }
+            }
+        }
+
+        // Music Streaming Provider & Playback
+        item {
+            SettingsGroupCard(
+                title = "Streaming & Playback",
+                icon = Icons.Filled.Tune
+            ) {
+                Text(
+                    text = "Discovery & Search Catalog",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                CatalogProvider.entries.forEach { provider ->
+                    val selected = settings.catalogProvider == provider
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) {
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable { onSetCatalogProvider(provider) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(provider.title, style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    provider.subtitle,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = "Active provider",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "Repeat & Auto-Next Playback",
+                    style = MaterialTheme.typography.titleSmall
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val repeatOptions = listOf(
+                        RepeatModeOption.OFF to "Off (Auto-Next)",
+                        RepeatModeOption.ALL to "Repeat Queue",
+                        RepeatModeOption.ONE to "Repeat 1 Song"
+                    )
+                    repeatOptions.forEach { (mode, label) ->
+                        FilterChip(
+                            selected = settings.repeatMode == mode,
+                            onClick = { onSetRepeatMode(mode) },
+                            label = { Text(label) },
+                            shape = CircleShape,
+                            modifier = Modifier.testTag("settings_repeat_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(6.dp))
+
+                SettingsSwitchRow(
+                    title = "Resume where you left off",
+                    subtitle = "Reopen Amusic on your exact last screen, song, queue & position",
+                    checked = settings.resumeLastSession,
+                    onCheckedChange = onSetResumeLastSession
+                )
+                SettingsSwitchRow(
+                    title = "Auto-create song queue",
+                    subtitle = "Automatically queue related Bollywood & trending songs and advance to next",
+                    checked = settings.autoCreateQueue,
+                    onCheckedChange = onSetAutoCreateQueue
+                )
+                SettingsSwitchRow(
+                    title = "Auto-skip unavailable streams",
+                    subtitle = "Automatically jump to the next track if a stream fails",
+                    checked = settings.autoSkipOnError,
+                    onCheckedChange = onSetAutoSkipOnError
+                )
+                SettingsSwitchRow(
+                    title = "Show audio format badges",
+                    subtitle = "Display FULL HD · 320K / OFFLINE / LOCAL tags in player",
+                    checked = settings.showAudioQualityBadge,
+                    onCheckedChange = onSetShowQualityBadge
+                )
+            }
+        }
+
+        // Quick Sleep Timer
+        item {
+            SettingsGroupCard(
+                title = if (sleepTimerRemainingSec > 0) {
+                    "Sleep Timer (${sleepTimerRemainingSec / 60}m ${sleepTimerRemainingSec % 60}s)"
+                } else {
+                    "Sleep Timer"
+                },
+                icon = Icons.Filled.Bedtime
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    SleepTimerOption.entries.forEach { option ->
+                        FilterChip(
+                            selected = activeSleepTimer == option,
+                            onClick = { onSetSleepTimer(option) },
+                            label = { Text(option.label) },
+                            shape = CircleShape
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                SettingsSwitchRow(
+                    title = "Gentle fade-out",
+                    subtitle = "Smoothly lower audio over the final 10 seconds before sleep pause",
+                    checked = settings.sleepTimerFadeOut,
+                    onCheckedChange = onSetSleepTimerFadeOut
+                )
+            }
+        }
+    }
+
+    if (showDevModal) {
+        AlertDialog(
+            onDismissRequest = { showDevModal = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = "Developer Ayush Raj",
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = { Text("Amusic — Developed by Ayush Raj") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Developer: Ayush Raj",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Amusic brings an Echo Music-inspired ad-free listening experience with Media3 ExoPlayer background playback, real-time synced lyrics via LRCLIB, offline track caching, local audio playback, custom Material You themes, and Amusic Wrapped listening insights.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = "Stack: Kotlin · Jetpack Compose · Material 3 · Media3 ExoPlayer · Room · DataStore · Retrofit · Coil",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showDevModal = false }) {
+                    Text("Close")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    title: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}

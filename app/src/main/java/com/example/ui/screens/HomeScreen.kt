@@ -1,0 +1,745 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.model.CuratedBollywoodPlaylist
+import com.example.model.Track
+import com.example.ui.components.AutoMovingMusicFlashDeck
+import com.example.ui.components.CuratedPlaylistCard
+import com.example.ui.components.InteractiveSwipeFlashDeck
+import com.example.ui.components.TrackCardHorizontal
+import com.example.ui.components.TrackListItem
+import com.example.ui.theme.SyneFontFamily
+import com.example.ui.viewmodel.FeedUiState
+
+@Composable
+fun HomeScreen(
+    moodChips: List<String>,
+    selectedMood: String,
+    moodFeed: FeedUiState,
+    newReleases: List<Track>,
+    trendingSongs: List<Track>,
+    curatedPlaylists: List<CuratedBollywoodPlaylist>,
+    recentHistory: List<Track>,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    downloadingIds: Set<String>,
+    onSelectMood: (String) -> Unit,
+    onRetry: () -> Unit,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onOpenTrackOptions: (Track) -> Unit,
+    onOpenCuratedPlaylist: (CuratedBollywoodPlaylist) -> Unit,
+    onOpenAiHub: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenWrapped: () -> Unit,
+    onOpenListenTogether: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenHdSoundStudio: () -> Unit = {},
+    onShufflePlay: (List<Track>) -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    var showReplayBanner by rememberSaveable { mutableStateOf(true) }
+    var expandAllTrending by rememberSaveable { mutableStateOf(false) }
+
+    val moodTracks = (moodFeed as? FeedUiState.Success)?.tracks.orEmpty()
+    val heroTracks = (trendingSongs.take(5) + newReleases.take(5) + moodTracks.take(5))
+        .distinctBy { it.id }
+        .take(8)
+    val throwbackPlaylists = curatedPlaylists.filter { it.category == "THROWBACK" }
+    val hindiHitPlaylists = curatedPlaylists.filter { it.category == "HINDI_HITS" }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+        val heroCardWidth = if (isWide) (maxWidth * 0.72f).coerceAtMost(640.dp) else 310.dp
+        val heroCardHeight = if (isWide) 248.dp else 188.dp
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("home_screen"),
+            contentPadding = PaddingValues(bottom = 188.dp)
+        ) {
+            // Top Bar matching Echo Music Tablet & Mobile Screenshot 2
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Image(
+                            painter = painterResource(id = R.drawable.amusic_logo),
+                            contentDescription = "Amusic Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(
+                                    1.dp,
+                                    Brush.linearGradient(listOf(Color(0xFFD946EF), Color(0xFF22D3EE))),
+                                    RoundedCornerShape(12.dp)
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Amusic",
+                                style = MaterialTheme.typography.headlineLarge.copy(
+                                    fontFamily = SyneFontFamily,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Text(
+                                text = "by Ayush Raj",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = onOpenHdSoundStudio,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_hd_studio_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.HighQuality,
+                                contentDescription = "HD Sound Studio",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenHistory,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_history_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.History,
+                                contentDescription = "History"
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenWrapped,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("open_wrapped_chip")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = "Amusic Wrapped"
+                            )
+                        }
+                        IconButton(
+                            onClick = onOpenListenTogether,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_listen_together_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Group,
+                                contentDescription = "Listen Together"
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(CircleShape)
+                        ) {
+                            IconButton(
+                                onClick = onOpenSettings,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_settings_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Settings,
+                                    contentDescription = "Settings",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Mood Filter Chips Row
+            item {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(moodChips) { mood ->
+                        val selected = mood == selectedMood
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectMood(mood) },
+                            label = { Text(mood) },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            ),
+                            border = null,
+                            modifier = Modifier.testTag("mood_chip_${mood.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+            }
+
+            // 2026 REPLAY Banner
+            if (showReplayBanner) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable(onClick = onOpenWrapped)
+                            .testTag("replay_banner_card")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(42.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "2026 REPLAY",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "Your Year in Music",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Tap to explore your top songs, artists & stats",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { showReplayBanner = false }) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Dismiss replay banner",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+            }
+
+            // Auto-Moving 3D Coverflow Music Flash Cards Carousel
+            if (heroTracks.isNotEmpty()) {
+                item {
+                    AutoMovingMusicFlashDeck(
+                        tracks = heroTracks,
+                        currentTrackId = currentTrackId,
+                        isPlaying = isPlaying,
+                        isWide = isWide,
+                        onPlayTrack = onPlayTrack,
+                        onToggleFavorite = onToggleFavorite
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // Interactive 3D Stacked Moving Flash Card Deck
+            val flashDeckTracks = (moodTracks + trendingSongs + newReleases)
+                .distinctBy { it.id }
+                .take(12)
+            if (flashDeckTracks.isNotEmpty()) {
+                item {
+                    InteractiveSwipeFlashDeck(
+                        tracks = flashDeckTracks,
+                        currentTrackId = currentTrackId,
+                        isPlaying = isPlaying,
+                        onPlayTrack = onPlayTrack,
+                        onToggleFavorite = onToggleFavorite
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // TinyFish AI Mood Reader Entry Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 2.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable(onClick = onOpenAiHub)
+                        .testTag("home_ai_mood_card")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.18f)
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(42.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Psychology,
+                                    contentDescription = "AI Mood Reader",
+                                    tint = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "TINYFISH AI MOOD READER",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "Let AI read your mood & play full Bollywood hits",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                maxLines = 2
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Open AI Hub",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // Dedicated ALL TRENDING SONGS Section (requested explicitly by user!)
+            if (trendingSongs.isNotEmpty()) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocalFireDepartment,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "TRENDING SONGS",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = "All Trending Full-Length Hits (${trendingSongs.size})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                            }
+                        }
+                        TextButton(
+                            onClick = { expandAllTrending = !expandAllTrending },
+                            modifier = Modifier.testTag("trending_toggle_all_btn")
+                        ) {
+                            Text(if (expandAllTrending) "Cards View" else "See All (${trendingSongs.size})")
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = { trendingSongs.firstOrNull()?.let { onPlayTrack(it, trendingSongs) } },
+                            leadingIcon = {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Play All", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("home_trending_play_all")
+                        )
+                        AssistChip(
+                            onClick = { onShufflePlay(trendingSongs) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Shuffle Trending", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("home_trending_shuffle")
+                        )
+                    }
+
+                    if (!expandAllTrending) {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("trending_songs_row")
+                        ) {
+                            items(trendingSongs, key = { "tr_${it.id}" }) { track ->
+                                TrackCardHorizontal(
+                                    track = track,
+                                    isCurrentTrack = track.id == currentTrackId,
+                                    onClick = { onPlayTrack(track, trendingSongs) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(18.dp))
+                    }
+                }
+
+                if (expandAllTrending) {
+                    items(trendingSongs, key = { "tr_full_${it.id}" }) { track ->
+                        Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+                            TrackListItem(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                isPlaying = isPlaying,
+                                isDownloading = track.id in downloadingIds,
+                                onClick = { onPlayTrack(track, trendingSongs) },
+                                onFavoriteClick = { onToggleFavorite(track) },
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    item { Spacer(modifier = Modifier.height(18.dp)) }
+                }
+            }
+
+            // BAND BAAJA BARAAT / THROWBACK TO THE OG ERAS OF MUSIC
+            if (throwbackPlaylists.isNotEmpty()) {
+                item {
+                    EchoSectionHeader(
+                        title = "GET READY! SHAADI SEASON IS UPON US ✨",
+                        subtitle = "BAND BAAJA BARAAT & OG ERAS",
+                        onClickArrow = null
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(throwbackPlaylists, key = { it.id }) { pl ->
+                            CuratedPlaylistCard(
+                                playlist = pl,
+                                onClick = { onOpenCuratedPlaylist(pl) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // NEW RELEASES
+            if (newReleases.isNotEmpty()) {
+                item {
+                    EchoSectionHeader(
+                        title = "NEW RELEASES",
+                        subtitle = "Fresh Bollywood & Punjabi Drops",
+                        onClickArrow = { newReleases.firstOrNull()?.let { onPlayTrack(it, newReleases) } }
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(newReleases, key = { "nr_${it.id}" }) { track ->
+                            TrackCardHorizontal(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                onClick = { onPlayTrack(track, newReleases) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // HINDI HITS (Spotify-style Bollywood Playlists)
+            if (hindiHitPlaylists.isNotEmpty()) {
+                item {
+                    EchoSectionHeader(
+                        title = "HINDI HITS",
+                        subtitle = "Spotify-style Bollywood & Punjabi mixes",
+                        onClickArrow = null
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(hindiHitPlaylists, key = { it.id }) { pl ->
+                            CuratedPlaylistCard(
+                                playlist = pl,
+                                onClick = { onOpenCuratedPlaylist(pl) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // Recently Played Carousel
+            if (recentHistory.isNotEmpty()) {
+                item {
+                    EchoSectionHeader(
+                        title = "RECENTLY PLAYED",
+                        subtitle = "Jump right back in",
+                        onClickArrow = onOpenHistory
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(recentHistory.take(10), key = { "rec_${it.id}" }) { track ->
+                            TrackCardHorizontal(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                onClick = { onPlayTrack(track, recentHistory) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(18.dp))
+                }
+            }
+
+            // Playable Mood Tracks Feed
+            item {
+                EchoSectionHeader(
+                    title = if (selectedMood == "All") "BOLLYWOOD & TRENDING SONGS" else "${selectedMood.uppercase()} MIX",
+                    subtitle = "Tap any song to stream full-length or watch YouTube video",
+                    onClickArrow = null
+                )
+            }
+
+            when (moodFeed) {
+                is FeedUiState.Loading -> {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 36.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    }
+                }
+
+                is FeedUiState.Error -> {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(moodFeed.message, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(onClick = onRetry) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+
+                is FeedUiState.Success -> {
+                    items(moodFeed.tracks, key = { "feed_${it.id}" }) { track ->
+                        Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+                            TrackListItem(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                isPlaying = isPlaying,
+                                isDownloading = track.id in downloadingIds,
+                                onClick = { onPlayTrack(track, moodFeed.tracks) },
+                                onFavoriteClick = { onToggleFavorite(track) },
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EchoSectionHeader(
+    title: String,
+    subtitle: String?,
+    onClickArrow: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.weight(1f)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                modifier = Modifier.size(30.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        if (onClickArrow != null) {
+            IconButton(
+                onClick = onClickArrow,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "See all",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}

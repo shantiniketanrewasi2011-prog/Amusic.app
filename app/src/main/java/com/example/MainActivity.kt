@@ -1,0 +1,1366 @@
+package com.example
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.LibraryMusic
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
+import com.example.model.EqualizerPreset
+import com.example.model.PlayerContentMode
+import com.example.model.Track
+import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.ArtworkImage
+import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.HdSoundStudioSheet
+import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.TrackOptionsSheet
+import com.example.ui.components.WelcomeSplashOverlay
+import com.example.ui.components.formatDurationSec
+import com.example.ui.navigation.AmusicRoute
+import com.example.ui.screens.AiHubScreen
+import com.example.ui.screens.CuratedPlaylistDetailScreen
+import com.example.ui.screens.HistoryScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LibraryScreen
+import com.example.ui.screens.ListenTogetherScreen
+import com.example.ui.screens.PlayerScreen
+import com.example.ui.screens.PlaylistDetailScreen
+import com.example.ui.screens.SearchScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.WrappedScreen
+import com.example.ui.theme.AmusicTheme
+import com.example.ui.viewmodel.AmusicViewModel
+import com.example.ui.viewmodel.SongDnaUiState
+
+private data class TopNavItem(
+    val label: String,
+    val route: AmusicRoute,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
+    val testTag: String
+)
+
+private val topNavItems = listOf(
+    TopNavItem("Home", AmusicRoute.Home, Icons.Filled.Home, Icons.Outlined.Home, "nav_home"),
+    TopNavItem("Search", AmusicRoute.Search, Icons.Filled.Search, Icons.Outlined.Search, "nav_search"),
+    TopNavItem("AI Mood", AmusicRoute.AiHub, Icons.Filled.Psychology, Icons.Outlined.Psychology, "nav_ai_hub"),
+    TopNavItem("Library", AmusicRoute.Library, Icons.Filled.LibraryMusic, Icons.Outlined.LibraryMusic, "nav_library")
+)
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: AmusicViewModel by viewModels {
+        val app = application as AmusicApplication
+        AmusicViewModel.Factory(
+            repository = app.musicRepository,
+            preferences = app.preferencesRepository,
+            playbackController = app.playbackController,
+            aiService = app.tinyFishAiService
+        )
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val settings by viewModel.settings.collectAsStateWithLifecycle()
+
+            AmusicTheme(
+                themeMode = settings.themeMode,
+                dynamicColor = settings.dynamicColor,
+                accentPalette = settings.accentPalette
+            ) {
+                AmusicAppRoot(viewModel = viewModel)
+            }
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        viewModel.persistSessionImmediately()
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AmusicAppRoot(viewModel: AmusicViewModel) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val activeEqPreset by viewModel.activeEqualizerPreset.collectAsStateWithLifecycle()
+    val hdConfig by viewModel.hdAudioConfig.collectAsStateWithLifecycle()
+    val audioDiagnostics by viewModel.audioDiagnostics.collectAsStateWithLifecycle()
+    val selectedMood by viewModel.selectedMood.collectAsStateWithLifecycle()
+    val moodFeed by viewModel.moodFeed.collectAsStateWithLifecycle()
+    val newReleases by viewModel.newReleases.collectAsStateWithLifecycle()
+    val trendingSongs by viewModel.trendingSongs.collectAsStateWithLifecycle()
+    val curatedPlaylists by viewModel.curatedPlaylists.collectAsStateWithLifecycle()
+    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+    val searchFeed by viewModel.searchFeed.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+    val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+    val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val translationState by viewModel.translationState.collectAsStateWithLifecycle()
+    val moodUiState by viewModel.moodUiState.collectAsStateWithLifecycle()
+    val songDnaState by viewModel.songDnaState.collectAsStateWithLifecycle()
+    val listenTogetherRoom by viewModel.listenTogetherRoom.collectAsStateWithLifecycle()
+    val wrappedStats by viewModel.wrappedStats.collectAsStateWithLifecycle()
+    val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+
+    var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
+    var playerShowLyrics by rememberSaveable { mutableStateOf(false) }
+    var playerAmbientMode by rememberSaveable { mutableStateOf(false) }
+    var hasRestoredNavigation by rememberSaveable { mutableStateOf(false) }
+    var showWelcomeSplash by rememberSaveable { mutableStateOf(true) }
+
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var optionsTrack by remember { mutableStateOf<Track?>(null) }
+    var optionsPlaylistId by remember { mutableStateOf<Long?>(null) }
+    var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
+    var showCreatePlaylistDialog by remember { mutableStateOf(false) }
+    var showSongDnaTrack by remember { mutableStateOf<Track?>(null) }
+    var showEqualizerDialog by remember { mutableStateOf(false) }
+    var showTempoPitchDialog by remember { mutableStateOf(false) }
+    var detailsTrack by remember { mutableStateOf<Track?>(null) }
+
+    var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !askedNotificationPermission) {
+            askedNotificationPermission = true
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    fun shareTrack(track: Track) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "Listening to \"${track.title}\" by ${track.artist} on Amusic (by Ayush Raj)"
+            )
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share Song"))
+    }
+
+    fun shareLyricQuote(track: Track, lyricLine: String) {
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(
+                Intent.EXTRA_TEXT,
+                "\"$lyricLine\"\n— ${track.title} by ${track.artist} (Amusic)"
+            )
+        }
+        context.startActivity(Intent.createChooser(sendIntent, "Share Lyric Quote"))
+    }
+
+    fun openSongDna(track: Track) {
+        showSongDnaTrack = track
+        viewModel.loadSongDna(track)
+    }
+
+    LaunchedEffect(snackbarMessage) {
+        val msg = snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeMessage()
+    }
+
+    LaunchedEffect(playerState.errorMessage) {
+        val err = playerState.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(err)
+        viewModel.playbackController.clearError()
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = navBackStackEntry?.destination
+    val isTopLevelRoute = topNavItems.any { item ->
+        currentDestination?.hasRoute(item.route::class) == true
+    }
+
+    // Restore exact last screen, expanded player state, and playback session on cold launch
+    LaunchedEffect(Unit) {
+        if (!hasRestoredNavigation) {
+            if (viewModel.shouldResumeLastSession()) {
+                val saved = viewModel.getSavedSession()
+                val restoredRoute: AmusicRoute? = when (saved.lastRouteKey) {
+                    "SEARCH" -> AmusicRoute.Search
+                    "AI_HUB" -> AmusicRoute.AiHub
+                    "LIBRARY" -> AmusicRoute.Library
+                    "SETTINGS" -> AmusicRoute.Settings
+                    "HISTORY" -> AmusicRoute.History
+                    "LISTEN_TOGETHER" -> AmusicRoute.ListenTogether
+                    "WRAPPED" -> AmusicRoute.Wrapped
+                    "PLAYLIST_DETAIL" -> {
+                        val plId = saved.lastPlaylistId
+                        val plName = saved.lastPlaylistName
+                        if (plId != null && !plName.isNullOrBlank()) {
+                            AmusicRoute.PlaylistDetail(plId, plName)
+                        } else null
+                    }
+                    "CURATED_PLAYLIST_DETAIL" -> {
+                        val cId = saved.lastCuratedId
+                        if (!cId.isNullOrBlank()) AmusicRoute.CuratedPlaylistDetail(cId) else null
+                    }
+                    else -> null
+                }
+                if (restoredRoute != null) {
+                    navController.navigate(restoredRoute) {
+                        popUpTo(navController.graph.findStartDestination().id) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                    }
+                }
+                if (saved.wasPlayerExpanded && saved.queue.isNotEmpty()) {
+                    isPlayerExpanded = true
+                }
+            }
+            hasRestoredNavigation = true
+        }
+    }
+
+    // Continuously record active screen + player sheet state for instant resume
+    LaunchedEffect(hasRestoredNavigation, navBackStackEntry, isPlayerExpanded) {
+        if (!hasRestoredNavigation) return@LaunchedEffect
+        val dest = navBackStackEntry?.destination
+        when {
+            dest?.hasRoute<AmusicRoute.PlaylistDetail>() == true -> {
+                val args = runCatching { navBackStackEntry?.toRoute<AmusicRoute.PlaylistDetail>() }.getOrNull()
+                viewModel.updateNavigationSnapshot(
+                    wasPlayerExpanded = isPlayerExpanded,
+                    lastRouteKey = "PLAYLIST_DETAIL",
+                    lastPlaylistId = args?.playlistId,
+                    lastPlaylistName = args?.playlistName
+                )
+            }
+            dest?.hasRoute<AmusicRoute.CuratedPlaylistDetail>() == true -> {
+                val args = runCatching { navBackStackEntry?.toRoute<AmusicRoute.CuratedPlaylistDetail>() }.getOrNull()
+                viewModel.updateNavigationSnapshot(
+                    wasPlayerExpanded = isPlayerExpanded,
+                    lastRouteKey = "CURATED_PLAYLIST_DETAIL",
+                    lastCuratedId = args?.curatedId
+                )
+            }
+            dest?.hasRoute<AmusicRoute.Search>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "SEARCH")
+            dest?.hasRoute<AmusicRoute.AiHub>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "AI_HUB")
+            dest?.hasRoute<AmusicRoute.Library>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "LIBRARY")
+            dest?.hasRoute<AmusicRoute.Settings>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "SETTINGS")
+            dest?.hasRoute<AmusicRoute.History>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "HISTORY")
+            dest?.hasRoute<AmusicRoute.ListenTogether>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "LISTEN_TOGETHER")
+            dest?.hasRoute<AmusicRoute.Wrapped>() == true -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "WRAPPED")
+            else -> viewModel.updateNavigationSnapshot(isPlayerExpanded, "HOME")
+        }
+    }
+
+    fun navigateTopLevel(route: AmusicRoute) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isUltraWide = maxWidth >= 1100.dp
+
+        Scaffold(
+            snackbarHost = {
+                SnackbarHost(
+                    hostState = snackbarHostState,
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.navigationBars)
+                )
+            },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0)
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isUltraWide && !isPlayerExpanded) {
+                    NavigationRail(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                    ) {
+                        topNavItems.forEach { item ->
+                            val selected = currentDestination?.hasRoute(item.route::class) == true
+                            NavigationRailItem(
+                                selected = selected,
+                                onClick = { navigateTopLevel(item.route) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                                        contentDescription = item.label
+                                    )
+                                },
+                                label = { Text(item.label) },
+                                modifier = Modifier.testTag(item.testTag)
+                            )
+                        }
+                        NavigationRailItem(
+                            selected = currentDestination?.hasRoute(AmusicRoute.Settings::class) == true,
+                            onClick = { showMoreSheet = true },
+                            icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = "More") },
+                            label = { Text("More") },
+                            modifier = Modifier.testTag("nav_more")
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .windowInsetsPadding(WindowInsets.statusBars)
+                ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = AmusicRoute.Home
+                    ) {
+                        composable<AmusicRoute.Home> {
+                            HomeScreen(
+                                moodChips = viewModel.moodChips,
+                                selectedMood = selectedMood,
+                                moodFeed = moodFeed,
+                                newReleases = newReleases,
+                                trendingSongs = trendingSongs,
+                                curatedPlaylists = curatedPlaylists,
+                                recentHistory = recentHistory,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onSelectMood = viewModel::selectMoodChip,
+                                onRetry = { viewModel.loadHomeDiscovery() },
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = null
+                                    optionsTrack = track
+                                },
+                                onOpenCuratedPlaylist = { curated ->
+                                    navController.navigate(AmusicRoute.CuratedPlaylistDetail(curated.id))
+                                },
+                                onOpenAiHub = { navigateTopLevel(AmusicRoute.AiHub) },
+                                onOpenHistory = { navController.navigate(AmusicRoute.History) },
+                                onOpenWrapped = { navController.navigate(AmusicRoute.Wrapped) },
+                                onOpenListenTogether = { navController.navigate(AmusicRoute.ListenTogether) },
+                                onOpenSettings = { navController.navigate(AmusicRoute.Settings) },
+                                onOpenHdSoundStudio = { showEqualizerDialog = true },
+                                onShufflePlay = { tracks ->
+                                    ensureNotificationPermission()
+                                    viewModel.shufflePlayAll(tracks)
+                                }
+                            )
+                        }
+
+                        composable<AmusicRoute.Search> {
+                            SearchScreen(
+                                query = searchQuery,
+                                searchFeed = searchFeed,
+                                recentSearches = recentSearches,
+                                provider = settings.catalogProvider,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onQueryChange = viewModel::onSearchQueryChanged,
+                                onSubmitSearch = viewModel::submitSearch,
+                                onClearRecentSearches = viewModel::clearRecentSearches,
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onShufflePlay = { tracks ->
+                                    ensureNotificationPermission()
+                                    viewModel.shufflePlayAll(tracks)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = null
+                                    optionsTrack = track
+                                },
+                                onShowMessage = viewModel::showMessage
+                            )
+                        }
+
+                        composable<AmusicRoute.AiHub> {
+                            AiHubScreen(
+                                moodUiState = moodUiState,
+                                currentTrack = playerState.currentTrack,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onReadMood = viewModel::readMoodWithAi,
+                                onSaveMoodPlaylist = viewModel::saveMoodMixAsPlaylist,
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = null
+                                    optionsTrack = track
+                                },
+                                onAnalyzeCurrentSongDna = { track -> openSongDna(track) }
+                            )
+                        }
+
+                        composable<AmusicRoute.Library> {
+                            LibraryScreen(
+                                playlists = playlists,
+                                favorites = favorites,
+                                downloads = downloads,
+                                localTracks = localTracks,
+                                recentHistory = recentHistory,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onImportLocalUris = viewModel::importLocalFiles,
+                                onCreatePlaylistClick = { showCreatePlaylistDialog = true },
+                                onDeletePlaylist = viewModel::deletePlaylist,
+                                onOpenPlaylist = { playlist ->
+                                    navController.navigate(
+                                        AmusicRoute.PlaylistDetail(
+                                            playlistId = playlist.id,
+                                            playlistName = playlist.name
+                                        )
+                                    )
+                                },
+                                onOpenWrapped = { navController.navigate(AmusicRoute.Wrapped) },
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onShufflePlay = { tracks ->
+                                    ensureNotificationPermission()
+                                    viewModel.shufflePlayAll(tracks)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = null
+                                    optionsTrack = track
+                                },
+                                onClearHistory = viewModel::clearListeningHistory
+                            )
+                        }
+
+                        composable<AmusicRoute.Settings> {
+                            SettingsScreen(
+                                settings = settings,
+                                activeSleepTimer = playerState.activeSleepTimer,
+                                sleepTimerRemainingSec = playerState.sleepTimerRemainingSec,
+                                onSetThemeMode = viewModel::setThemeMode,
+                                onSetDynamicColor = viewModel::setDynamicColor,
+                                onSetAccentPalette = viewModel::setAccentPalette,
+                                onSetPlayerStyle = viewModel::setPlayerStyle,
+                                onSetCatalogProvider = viewModel::setCatalogProvider,
+                                onSetAutoSkipOnError = viewModel::setAutoSkipOnError,
+                                onSetShowQualityBadge = viewModel::setShowQualityBadge,
+                                onSetRepeatMode = viewModel::setRepeatMode,
+                                onSetAutoCreateQueue = viewModel::setAutoCreateQueue,
+                                onSetSleepTimer = viewModel::setSleepTimer,
+                                onSetAudioQuality = viewModel::setAudioQuality,
+                                onSetResumeLastSession = viewModel::setResumeLastSession,
+                                onSetSleepTimerFadeOut = viewModel::setSleepTimerFadeOut,
+                                onOpenHdSoundStudio = { showEqualizerDialog = true }
+                            )
+                        }
+
+                        composable<AmusicRoute.History> {
+                            HistoryScreen(
+                                recentHistory = recentHistory,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onBack = { navController.popBackStack() },
+                                onOpenSearch = { navigateTopLevel(AmusicRoute.Search) },
+                                onShufflePlay = { tracks ->
+                                    ensureNotificationPermission()
+                                    viewModel.shufflePlayAll(tracks)
+                                },
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = null
+                                    optionsTrack = track
+                                }
+                            )
+                        }
+
+                        composable<AmusicRoute.ListenTogether> {
+                            ListenTogetherScreen(
+                                room = listenTogetherRoom,
+                                onBack = { navController.popBackStack() },
+                                onCreateRoom = viewModel::createListenTogetherRoom,
+                                onJoinRoom = viewModel::joinListenTogetherRoom,
+                                onDisconnect = viewModel::disconnectListenTogetherRoom,
+                                onOpenSettings = { navController.navigate(AmusicRoute.Settings) },
+                                onShowMessage = viewModel::showMessage
+                            )
+                        }
+
+                        composable<AmusicRoute.PlaylistDetail> { backStackEntry ->
+                            val args = backStackEntry.toRoute<AmusicRoute.PlaylistDetail>()
+                            val playlistTracks by remember(args.playlistId) {
+                                viewModel.observePlaylistTracks(args.playlistId)
+                            }.collectAsStateWithLifecycle(initialValue = emptyList())
+
+                            PlaylistDetailScreen(
+                                playlistName = args.playlistName,
+                                tracks = playlistTracks,
+                                currentTrackId = playerState.currentTrack?.id,
+                                isPlaying = playerState.isPlaying,
+                                downloadingIds = downloadingIds,
+                                onBack = { navController.popBackStack() },
+                                onPlayTrack = { track, queue ->
+                                    ensureNotificationPermission()
+                                    viewModel.playTrack(track, queue)
+                                },
+                                onShufflePlay = { tracks ->
+                                    ensureNotificationPermission()
+                                    viewModel.shufflePlayAll(tracks)
+                                },
+                                onToggleFavorite = viewModel::toggleFavorite,
+                                onOpenTrackOptions = { track ->
+                                    optionsPlaylistId = args.playlistId
+                                    optionsTrack = track
+                                }
+                            )
+                        }
+
+                        composable<AmusicRoute.CuratedPlaylistDetail> { backStackEntry ->
+                            val args = backStackEntry.toRoute<AmusicRoute.CuratedPlaylistDetail>()
+                            val curated = curatedPlaylists.firstOrNull { it.id == args.curatedId }
+                            if (curated != null) {
+                                CuratedPlaylistDetailScreen(
+                                    playlist = curated,
+                                    currentTrackId = playerState.currentTrack?.id,
+                                    isPlaying = playerState.isPlaying,
+                                    downloadingIds = downloadingIds,
+                                    onBack = { navController.popBackStack() },
+                                    onPlayTrack = { track, queue ->
+                                        ensureNotificationPermission()
+                                        viewModel.playTrack(track, queue)
+                                    },
+                                    onShufflePlay = { tracks ->
+                                        ensureNotificationPermission()
+                                        viewModel.shufflePlayAll(tracks)
+                                    },
+                                    onSaveToLibrary = { viewModel.saveCuratedPlaylist(curated) },
+                                    onToggleFavorite = viewModel::toggleFavorite,
+                                    onOpenTrackOptions = { track ->
+                                        optionsPlaylistId = null
+                                        optionsTrack = track
+                                    }
+                                )
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    TextButton(onClick = { navController.popBackStack() }) {
+                                        Text("Playlist unavailable · Go Back")
+                                    }
+                                }
+                            }
+                        }
+
+                        composable<AmusicRoute.Wrapped> {
+                            WrappedScreen(
+                                stats = wrappedStats,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    // Bottom Overlay: MiniPlayerBar + Echo Floating Pill Bottom Navigation
+                    if (!isPlayerExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.navigationBars)
+                                .padding(bottom = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            if (playerState.currentTrack != null) {
+                                MiniPlayerBar(
+                                    playerState = playerState,
+                                    hdAudioActive = hdConfig.hdAudioEnabled,
+                                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                                    onPrevious = { viewModel.playbackController.skipPrevious() },
+                                    onNext = { viewModel.playbackController.skipNext() },
+                                    onOpenPlayer = { isPlayerExpanded = true }
+                                )
+                            }
+
+                            if (!isUltraWide && isTopLevelRoute) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                EchoFloatingBottomNav(
+                                    items = topNavItems,
+                                    isSelected = { item ->
+                                        currentDestination?.hasRoute(item.route::class) == true
+                                    },
+                                    onSelectItem = { item -> navigateTopLevel(item.route) },
+                                    onOpenMore = { showMoreSheet = true }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Fullscreen Now Playing Overlay
+        AnimatedVisibility(
+            visible = isPlayerExpanded && playerState.currentTrack != null,
+            enter = slideInVertically(initialOffsetY = { it }),
+            exit = slideOutVertically(targetOffsetY = { it })
+        ) {
+            val activeTrack = playerState.currentTrack
+            if (activeTrack != null) {
+                PlayerScreen(
+                    playerState = playerState,
+                    playerStyle = settings.playerStyle,
+                    showAudioBadge = settings.showAudioQualityBadge,
+                    hdAudioEnabled = hdConfig.hdAudioEnabled,
+                    audioQualityBadge = settings.audioQuality.badgeLabel,
+                    lyricsState = lyricsState,
+                    translationState = translationState,
+                    isFavorite = activeTrack.id in favoriteIds,
+                    isDownloaded = activeTrack.id in downloadedIds,
+                    isDownloading = activeTrack.id in downloadingIds,
+                    showLyrics = playerShowLyrics,
+                    ambientMode = playerAmbientMode,
+                    onSetShowLyrics = { playerShowLyrics = it },
+                    onSetAmbientMode = { playerAmbientMode = it },
+                    onCollapse = {
+                        if (playerState.contentMode == PlayerContentMode.VIDEO) {
+                            viewModel.setPlayerContentMode(PlayerContentMode.SONG)
+                        }
+                        isPlayerExpanded = false
+                    },
+                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+                    onSeekTo = { viewModel.playbackController.seekTo(it) },
+                    onSkipNext = { viewModel.playbackController.skipNext() },
+                    onSkipPrevious = { viewModel.playbackController.skipPrevious() },
+                    onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+                    onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+                    onSelectContentMode = viewModel::setPlayerContentMode,
+                    onRefreshYouTubeVideo = { viewModel.playbackController.refreshYouTubeVideo() },
+                    onStartAiRadio = {
+                        ensureNotificationPermission()
+                        viewModel.startAiRadio(it)
+                    },
+                    onOpenSongDna = { openSongDna(it) },
+                    onOpenOptions = {
+                        optionsPlaylistId = null
+                        optionsTrack = it
+                    },
+                    onShareTrack = { shareTrack(it) },
+                    onShareLyricLine = { t, line -> shareLyricQuote(t, line) },
+                    onToggleFavorite = viewModel::toggleFavorite,
+                    onDownloadTrack = viewModel::downloadTrack,
+                    onOpenEqualizer = { showEqualizerDialog = true },
+                    onOpenTempoPitch = { showTempoPitchDialog = true },
+                    onSelectSleepTimer = viewModel::setSleepTimer,
+                    onJumpToQueueIndex = { viewModel.playbackController.jumpToQueueIndex(it) },
+                    onRemoveQueueIndex = { viewModel.playbackController.removeFromQueue(it) },
+                    onMoveQueueItem = viewModel::moveQueueItem,
+                    onClearUpcomingQueue = viewModel::clearUpcomingQueue,
+                    onShuffleUpcomingQueue = viewModel::shuffleUpcomingQueue,
+                    onSaveQueueAsPlaylist = { playlistName ->
+                        viewModel.saveQueueAsPlaylist(playlistName, playerState.queue)
+                    },
+                    onRetryLyrics = viewModel::fetchLyricsForTrack,
+                    onTranslateLyrics = viewModel::translateCurrentLyrics,
+                    onClearTranslation = viewModel::clearTranslation
+                )
+            }
+        }
+
+        // Welcome to Amusic Splash Screen on Launch
+        AnimatedVisibility(
+            visible = showWelcomeSplash,
+            exit = fadeOut(animationSpec = tween(durationMillis = 480))
+        ) {
+            WelcomeSplashOverlay(
+                onFinished = { showWelcomeSplash = false }
+            )
+        }
+    }
+
+    // Echo-style More / Account Sheet (matching Screenshot 9)
+    if (showMoreSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showMoreSheet = false },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp)
+                    .testTag("more_bottom_sheet")
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.amusic_logo),
+                            contentDescription = "Amusic Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column {
+                            Text(
+                                text = "Amusic",
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = "Developed by Ayush Raj",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(modifier = Modifier.height(8.dp))
+
+                MoreSheetItem(
+                    icon = Icons.Filled.Psychology,
+                    title = "TinyFish AI Mood Reader",
+                    subtitle = "Mood curation & Song DNA",
+                    onClick = { showMoreSheet = false; navigateTopLevel(AmusicRoute.AiHub) }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.History,
+                    title = "Listening History",
+                    subtitle = "Recently played & local history",
+                    onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.History) }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.Group,
+                    title = "Listen Together",
+                    subtitle = "Host or join a live listening room",
+                    onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.ListenTogether) }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "2026 Replay · Amusic Wrapped",
+                    subtitle = "Your top artists, songs & minutes",
+                    onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.Wrapped) }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.Equalizer,
+                    title = "HD Sound Studio & EQ",
+                    subtitle = "${settings.audioQuality.badgeLabel} · ${activeEqPreset.title}",
+                    onClick = { showMoreSheet = false; showEqualizerDialog = true }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.Settings,
+                    title = "Settings & Theme",
+                    subtitle = "Appearance, streaming source & About Ayush Raj",
+                    onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.Settings) }
+                )
+            }
+        }
+    }
+
+    // Track Options Sheet
+    optionsTrack?.let { selectedTrack ->
+        val syncedTrack = selectedTrack.copy(
+            isFavorite = selectedTrack.id in favoriteIds,
+            isDownloaded = selectedTrack.id in downloadedIds
+        )
+        TrackOptionsSheet(
+            track = syncedTrack,
+            isDownloading = syncedTrack.id in downloadingIds,
+            onDismiss = { optionsTrack = null },
+            onStartRadio = {
+                ensureNotificationPermission()
+                viewModel.startAiRadio(syncedTrack)
+            },
+            onPlayNext = { viewModel.playNext(syncedTrack) },
+            onAddToQueue = { viewModel.addToQueue(syncedTrack) },
+            onToggleFavorite = { viewModel.toggleFavorite(syncedTrack) },
+            onAddToPlaylist = { trackForPlaylist = syncedTrack },
+            onShare = { shareTrack(syncedTrack) },
+            onViewArtist = {
+                isPlayerExpanded = false
+                navigateTopLevel(AmusicRoute.Search)
+                viewModel.submitSearch(syncedTrack.artist)
+            },
+            onOpenSongDna = { openSongDna(syncedTrack) },
+            onOpenAmbientMode = {
+                ensureNotificationPermission()
+                if (playerState.currentTrack?.id != syncedTrack.id) {
+                    viewModel.playTrack(syncedTrack, listOf(syncedTrack))
+                }
+                playerShowLyrics = false
+                playerAmbientMode = true
+                isPlayerExpanded = true
+            },
+            onShowLyrics = {
+                ensureNotificationPermission()
+                if (playerState.currentTrack?.id != syncedTrack.id) {
+                    viewModel.playTrack(syncedTrack, listOf(syncedTrack))
+                }
+                playerAmbientMode = false
+                playerShowLyrics = true
+                isPlayerExpanded = true
+            },
+            onDownloadOrDelete = {
+                if (syncedTrack.isDownloaded) {
+                    viewModel.deleteDownload(syncedTrack)
+                } else {
+                    viewModel.downloadTrack(syncedTrack)
+                }
+            },
+            onOpenListenTogether = {
+                isPlayerExpanded = false
+                navController.navigate(AmusicRoute.ListenTogether)
+            },
+            onShowDetails = { detailsTrack = syncedTrack },
+            onOpenEqualizer = { showEqualizerDialog = true },
+            onOpenAdvancedTempoPitch = { showTempoPitchDialog = true },
+            onRemoveFromPlaylist = optionsPlaylistId?.let { plId ->
+                { viewModel.removeTrackFromPlaylist(plId, syncedTrack.id) }
+            }
+        )
+    }
+
+    // TinyFish AI Song DNA Dialog
+    showSongDnaTrack?.let { dnaTrack ->
+        SongDnaDialog(
+            track = dnaTrack,
+            state = songDnaState,
+            onRetry = { viewModel.loadSongDna(dnaTrack) },
+            onPlaySimilar = { similar, queue ->
+                ensureNotificationPermission()
+                viewModel.playTrack(similar, queue)
+                showSongDnaTrack = null
+                viewModel.resetSongDna()
+            },
+            onDismiss = {
+                showSongDnaTrack = null
+                viewModel.resetSongDna()
+            }
+        )
+    }
+
+    // Full HD Sound Studio & 5-Band Equalizer Sheet
+    if (showEqualizerDialog) {
+        HdSoundStudioSheet(
+            hdConfig = hdConfig,
+            diagnostics = audioDiagnostics,
+            selectedQuality = settings.audioQuality,
+            onUpdateHdConfig = viewModel::updateHdAudioConfig,
+            onSelectQuality = viewModel::setAudioQuality,
+            onDismiss = { showEqualizerDialog = false }
+        )
+    }
+
+    // Advanced Tempo & Pitch Dialog
+    if (showTempoPitchDialog) {
+        var draftSpeed by remember(playerState.playbackSpeed) { mutableFloatStateOf(playerState.playbackSpeed) }
+        var draftPitch by remember(playerState.playbackPitch) { mutableFloatStateOf(playerState.playbackPitch) }
+
+        AlertDialog(
+            onDismissRequest = { showTempoPitchDialog = false },
+            title = { Text("Tempo & Pitch") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = String.format("Playback Tempo: %.2fx", draftSpeed),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Slider(
+                        value = draftSpeed,
+                        onValueChange = {
+                            draftSpeed = it
+                            viewModel.setPlaybackParameters(draftSpeed, draftPitch)
+                        },
+                        valueRange = 0.5f..2.0f
+                    )
+                    Text(
+                        text = String.format("Audio Pitch: %.2fx", draftPitch),
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Slider(
+                        value = draftPitch,
+                        onValueChange = {
+                            draftPitch = it
+                            viewModel.setPlaybackParameters(draftSpeed, draftPitch)
+                        },
+                        valueRange = 0.5f..1.5f
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AssistChip(
+                            onClick = {
+                                draftSpeed = 0.85f
+                                draftPitch = 0.85f
+                                viewModel.setPlaybackParameters(0.85f, 0.85f)
+                            },
+                            label = { Text("Slowed 0.85x") }
+                        )
+                        AssistChip(
+                            onClick = {
+                                draftSpeed = 1.2f
+                                draftPitch = 1.15f
+                                viewModel.setPlaybackParameters(1.2f, 1.15f)
+                            },
+                            label = { Text("Nightcore") }
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        draftSpeed = 1.0f
+                        draftPitch = 1.0f
+                        viewModel.setPlaybackParameters(1.0f, 1.0f)
+                    }
+                ) {
+                    Text("Reset")
+                }
+            },
+            confirmButton = {
+                Button(onClick = { showTempoPitchDialog = false }) { Text("Done") }
+            }
+        )
+    }
+
+    // Song Details Dialog
+    detailsTrack?.let { infoTrack ->
+        AlertDialog(
+            onDismissRequest = { detailsTrack = null },
+            title = { Text("Song Details") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    DetailLine("Title", infoTrack.title)
+                    DetailLine("Artist", infoTrack.artist)
+                    if (infoTrack.album.isNotBlank()) DetailLine("Album", infoTrack.album)
+                    DetailLine("Genre", infoTrack.genre)
+                    if (infoTrack.durationSec > 0) DetailLine("Duration", formatDurationSec(infoTrack.durationSec))
+                    DetailLine("Source", infoTrack.source.label)
+                    DetailLine("Offline", if (infoTrack.isDownloaded) "Saved to device cache" else "Streaming")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { detailsTrack = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Add to Playlist Dialog
+    trackForPlaylist?.let { pendingTrack ->
+        AddToPlaylistDialog(
+            playlists = playlists,
+            onDismiss = { trackForPlaylist = null },
+            onSelectPlaylist = { playlist ->
+                viewModel.addTrackToPlaylist(playlist.id, playlist.name, pendingTrack)
+            },
+            onCreateNew = { showCreatePlaylistDialog = true }
+        )
+    }
+
+    // Create Playlist Dialog
+    if (showCreatePlaylistDialog) {
+        CreatePlaylistDialog(
+            onDismiss = { showCreatePlaylistDialog = false },
+            onCreate = { name, desc -> viewModel.createPlaylist(name, desc) }
+        )
+    }
+}
+
+@Composable
+private fun EchoFloatingBottomNav(
+    items: List<TopNavItem>,
+    isSelected: (TopNavItem) -> Boolean,
+    onSelectItem: (TopNavItem) -> Unit,
+    onOpenMore: () -> Unit
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        tonalElevation = 8.dp,
+        shadowElevation = 10.dp,
+        modifier = Modifier
+            .widthIn(max = 420.dp)
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag("floating_bottom_nav")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items.forEach { item ->
+                val selected = isSelected(item)
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(
+                            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            else Color.Transparent
+                        )
+                        .clickable { onSelectItem(item) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .testTag(item.testTag)
+                ) {
+                    Icon(
+                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
+                        contentDescription = item.label,
+                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Text(
+                        text = item.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
+                }
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable(onClick = onOpenMore)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .testTag("nav_more")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.MoreHoriz,
+                    contentDescription = "More",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                Text(
+                    text = "More",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreSheetItem(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = title,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.width(16.dp))
+        Column {
+            Text(text = title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SongDnaDialog(
+    track: Track,
+    state: SongDnaUiState,
+    onRetry: () -> Unit,
+    onPlaySimilar: (Track, List<Track>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Song DNA · ${track.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        text = {
+            when (state) {
+                SongDnaUiState.Idle, SongDnaUiState.Loading -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("TinyFish AI is analyzing musical DNA…", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+
+                is SongDnaUiState.Error -> {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(state.message, color = MaterialTheme.colorScheme.error)
+                        Button(onClick = onRetry) { Text("Retry") }
+                    }
+                }
+
+                is SongDnaUiState.Success -> {
+                    LazyColumn(
+                        modifier = Modifier.height(320.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        item {
+                            Text(state.result.vibeSummary, style = MaterialTheme.typography.bodyMedium)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                state.result.moodTags.forEach { tag ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = tag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            DetailLine("Elements", state.result.musicalElements)
+                            DetailLine("Best Moment", state.result.bestMoment)
+                            if (state.similarTracks.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "SIMILAR PLAYABLE TRACKS",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        items(state.similarTracks, key = { "dna_${it.id}" }) { sim ->
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onPlaySimilar(sim, state.similarTracks) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ArtworkImage(
+                                        artworkUrl = sim.artworkUrl,
+                                        contentDescription = sim.title,
+                                        modifier = Modifier.size(38.dp),
+                                        cornerRadius = 8.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(sim.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
+                                        Text(
+                                            sim.artist,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "Play ${sim.title}",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        }
+    )
+}
+
+@Composable
+private fun DetailLine(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "$label: ",
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
