@@ -884,6 +884,24 @@ class MusicRepository(
         dao.clearHistory()
     }
 
+    suspend fun fetchSimilarShelves(seedArtists: List<String>): List<com.example.model.SimilarShelf> = withContext(Dispatchers.IO) {
+        if (seedArtists.isEmpty()) return@withContext emptyList()
+        coroutineScope {
+            seedArtists.map { artist ->
+                async {
+                    val query = "$artist hit songs"
+                    val saavn = JioSaavnHelper.searchFullLengthSongs(query, limit = 10)
+                    val tracks = saavn.ifEmpty { searchItunes(query, limit = 10).getOrDefault(emptyList()) }
+                    com.example.model.SimilarShelf(
+                        seedId = artist.lowercase().replace(Regex("[^a-z0-9]"), "_"),
+                        seedLabel = artist,
+                        tracks = tracks
+                    )
+                }
+            }.awaitAll().filter { it.tracks.isNotEmpty() }
+        }
+    }
+
     private fun AudiusTrackDto.toTrack(host: String): Track {
         val cleanHost = host.trimEnd('/')
         return Track(

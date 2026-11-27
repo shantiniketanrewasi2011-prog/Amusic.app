@@ -15,6 +15,11 @@ import com.example.player.PlaybackController
 
 class AmusicApplication : Application(), ImageLoaderFactory {
 
+    override fun onCreate() {
+        super.onCreate()
+        NetworkModule.initCache(cacheDir)
+    }
+
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
     val preferencesRepository: PreferencesRepository by lazy { PreferencesRepository(this) }
     val musicRepository: MusicRepository by lazy { MusicRepository(this, database.musicDao()) }
@@ -37,7 +42,7 @@ class AmusicApplication : Application(), ImageLoaderFactory {
             .diskCache {
                 DiskCache.Builder()
                     .directory(cacheDir.resolve("image_cache"))
-                    .maxSizeBytes(48L * 1024L * 1024L)
+                    .maxSizeBytes(150L * 1024L * 1024L)
                     .build()
             }
             .build()

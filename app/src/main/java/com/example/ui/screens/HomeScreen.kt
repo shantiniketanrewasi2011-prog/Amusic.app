@@ -27,6 +27,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HighQuality
@@ -93,6 +94,7 @@ fun HomeScreen(
     personalizedAlbums: List<AlbumCollection> = emptyList(),
     personalizedSubtitle: String = "Personalized picks for you",
     customFlashCardTracks: List<Track> = emptyList(),
+    similarShelves: List<com.example.model.SimilarShelf> = emptyList(),
     currentTrackId: String?,
     isPlaying: Boolean,
     downloadingIds: Set<String>,
@@ -110,6 +112,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit,
     onOpenHdSoundStudio: () -> Unit = {},
     onOpenCustomizeCards: () -> Unit = {},
+    onOpenSelectSingers: () -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -320,6 +323,16 @@ fun HomeScreen(
                                 )
                             },
                             modifier = Modifier.testTag("home_shortcut_custom_cards")
+                        )
+                    }
+                    item(key = "shortcut_singers") {
+                        AssistChip(
+                            onClick = onOpenSelectSingers,
+                            leadingIcon = {
+                                Icon(Icons.Filled.Person, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Select Singers", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("home_shortcut_singers")
                         )
                     }
                     if (!isWide) {
@@ -550,6 +563,32 @@ fun HomeScreen(
                     }
                 }
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+
+            // Dynamic "Similar to <Singer>" Horizontal Shelves (Echo Music Screenshots 1 & 2 style)
+            if (similarShelves.isNotEmpty()) {
+                items(similarShelves, key = { "shelf_${it.seedId}" }) { shelf ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    EchoSectionHeader(
+                        title = "SIMILAR TO ${shelf.seedLabel.uppercase()}",
+                        subtitle = "Personalized shelves based on your favorite singer",
+                        onClickArrow = { shelf.tracks.firstOrNull()?.let { onPlayTrack(it, shelf.tracks) } }
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("similar_shelf_${shelf.seedId}")
+                    ) {
+                        items(shelf.tracks, key = { "shelf_track_${shelf.seedId}_${it.id}" }) { track ->
+                            TrackCardHorizontal(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                onClick = { onPlayTrack(track, shelf.tracks) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
             }
 
             // Dedicated ALL TRENDING SONGS Section (requested explicitly by user!)

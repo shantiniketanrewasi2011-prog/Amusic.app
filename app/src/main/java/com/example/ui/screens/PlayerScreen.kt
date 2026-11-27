@@ -21,6 +21,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,6 +51,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
@@ -64,17 +66,20 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.SkipNext
@@ -894,12 +899,29 @@ fun PlayerScreen(
                         )
                     }
 
+                    val playerSpinAngle = if (playerState.isPlaying) {
+                        val infiniteTransition = rememberInfiniteTransition(label = "player_spin")
+                        val angle by infiniteTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(
+                                animation = tween(durationMillis = 8000, easing = LinearEasing),
+                                repeatMode = RepeatMode.Restart
+                            ),
+                            label = "player_angle"
+                        )
+                        angle
+                    } else {
+                        0f
+                    }
+
                     Surface(
                         shape = ScallopedCircleShape(),
                         color = MaterialTheme.colorScheme.primary,
                         shadowElevation = 8.dp,
                         modifier = Modifier
                             .size(76.dp)
+                            .rotate(playerSpinAngle)
                             .clip(ScallopedCircleShape())
                             .clickable(onClick = onTogglePlayPause)
                             .testTag("player_play_pause_btn")
@@ -1931,6 +1953,21 @@ private fun FullscreenVideoOverlay(
 ) {
     BackHandler { onExitFullscreen() }
     var showHud by remember { mutableStateOf(true) }
+    var videoFitMode by remember { mutableStateOf("FIT") }
+    var videoSpeed by remember { mutableStateOf("1.0x") }
+    var videoQuality by remember { mutableStateOf("720p") }
+    val currentPos by positionMsFlow.collectAsStateWithLifecycle()
+
+    val videoSpinTransition = rememberInfiniteTransition(label = "video_spin")
+    val videoSpinAngle by videoSpinTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 6000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "video_spin_angle"
+    )
 
     LaunchedEffect(showHud, playerState.isPlaying) {
         if (showHud && playerState.isPlaying) {
@@ -1972,16 +2009,17 @@ private fun FullscreenVideoOverlay(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                Color.Black.copy(alpha = 0.72f),
+                                Color.Black.copy(alpha = 0.76f),
                                 Color.Transparent,
-                                Color.Black.copy(alpha = 0.82f)
+                                Color.Black.copy(alpha = 0.88f)
                             )
                         )
                     )
                     .windowInsetsPadding(WindowInsets.statusBars)
                     .windowInsetsPadding(WindowInsets.navigationBars)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
+                // Top HUD Bar matching user screenshot
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -1989,100 +2027,313 @@ private fun FullscreenVideoOverlay(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = track.title,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = track.artist,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.75f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.White.copy(alpha = 0.16f)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        IconButton(
-                            onClick = onExitFullscreen,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("video_exit_fullscreen_btn")
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.55f),
+                            modifier = Modifier.size(42.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FullscreenExit,
-                                contentDescription = "Exit fullscreen",
-                                tint = Color.White
+                            IconButton(
+                                onClick = onExitFullscreen,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("video_back_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.75f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        // Song | Video toggle pill
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = Color.Black.copy(alpha = 0.60f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable { onExitFullscreen() }
+                                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MusicNote,
+                                        contentDescription = "Song",
+                                        tint = Color.White.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Song",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White.copy(alpha = 0.7f)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = Color.White.copy(alpha = 0.22f)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Video",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = "Video",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // FIT button
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.60f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.clickable {
+                                videoFitMode = when (videoFitMode) {
+                                    "FIT" -> "FILL"
+                                    "FILL" -> "ZOOM"
+                                    else -> "FIT"
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = videoFitMode,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        // 1.0x speed button
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.60f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.clickable {
+                                videoSpeed = when (videoSpeed) {
+                                    "1.0x" -> "1.25x"
+                                    "1.25x" -> "1.5x"
+                                    "1.5x" -> "2.0x"
+                                    "2.0x" -> "0.75x"
+                                    else -> "1.0x"
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = videoSpeed,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+
+                        // 720p resolution badge
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color.Black.copy(alpha = 0.60f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier.clickable {
+                                videoQuality = when (videoQuality) {
+                                    "720p" -> "1080p"
+                                    "1080p" -> "Auto"
+                                    else -> "720p"
+                                }
+                            }
+                        ) {
+                            Text(
+                                text = videoQuality,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
                 }
 
+                // Center Play/Pause and 10s Rewind/Forward Controls matching screenshot
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(36.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Rewind 10s
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.45f),
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val cur = positionMsFlow.value
+                                onSeekTo(maxOf(0L, cur - 10000L))
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("video_rewind_10_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Replay10,
+                                contentDescription = "Rewind 10 seconds",
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
+
+                    // Play/Pause button with rotating scalloped circle
+                    Surface(
+                        shape = ScallopedCircleShape(),
+                        color = Color.White,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier
+                            .size(72.dp)
+                            .rotate(if (playerState.isPlaying) videoSpinAngle else 0f)
+                            .clip(ScallopedCircleShape())
+                            .clickable(onClick = onTogglePlayPause)
+                            .testTag("video_play_pause_btn")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (playerState.isBuffering) {
+                                CircularProgressIndicator(
+                                    color = Color.Black,
+                                    strokeWidth = 3.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Forward 10s
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.45f),
+                        modifier = Modifier.size(54.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                val cur = positionMsFlow.value
+                                onSeekTo(minOf(totalDurationMs, cur + 10000L))
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("video_forward_10_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Forward10,
+                                contentDescription = "Forward 10 seconds",
+                                tint = Color.White,
+                                modifier = Modifier.size(32.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom Seekbar matching screenshot with 0:16 and 6:03 timestamps
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
+                        .padding(bottom = 6.dp)
                 ) {
-                    PlayerSeekbarSection(
-                        positionMsFlow = positionMsFlow,
-                        totalDuration = totalDurationMs,
-                        playerState = playerState,
-                        useLightTrack = true,
-                        onSeekTo = onSeekTo
+                    var isDragging by remember { mutableStateOf(false) }
+                    var dragProgress by remember { mutableFloatStateOf(0f) }
+                    val currentMs = if (isDragging) {
+                        (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
+                    } else {
+                        currentPos
+                    }
+
+                    Slider(
+                        value = if (totalDurationMs > 0L) {
+                            if (isDragging) dragProgress else (currentPos.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f,
+                        onValueChange = { frac ->
+                            isDragging = true
+                            dragProgress = frac
+                        },
+                        onValueChangeFinished = {
+                            isDragging = false
+                            val targetMs = (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
+                            onSeekTo(targetMs)
+                        },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.White,
+                            activeTrackColor = Color.White,
+                            inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("video_seek_slider")
                     )
-                    Spacer(modifier = Modifier.height(8.dp))
+
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        IconButton(
-                            onClick = onSkipPrevious,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SkipPrevious,
-                                contentDescription = "Previous track",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(20.dp))
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White,
-                            modifier = Modifier
-                                .size(58.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePlayPause)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                    tint = Color(0xFF141218),
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.width(20.dp))
-                        IconButton(
-                            onClick = onSkipNext,
-                            modifier = Modifier.minimumInteractiveComponentSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.SkipNext,
-                                contentDescription = "Next track",
-                                tint = Color.White,
-                                modifier = Modifier.size(34.dp)
-                            )
-                        }
+                        Text(
+                            text = formatDurationMs(currentMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White
+                        )
+                        Text(
+                            text = formatDurationMs(totalDurationMs),
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
                     }
                 }
             }

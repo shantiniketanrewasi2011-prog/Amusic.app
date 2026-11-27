@@ -91,6 +91,9 @@ class PreferencesRepository(private val context: Context) {
 
         // Custom User Home Flash Card Songs
         val CUSTOM_FLASH_CARD_TRACKS_JSON = stringPreferencesKey("custom_flash_card_tracks_json")
+
+        // Selected Favorite Singers
+        val SELECTED_SINGERS = stringPreferencesKey("selected_singers")
     }
 
     private val safePrefsData: Flow<Preferences> = context.dataStore.data.catch { err ->
@@ -177,6 +180,20 @@ class PreferencesRepository(private val context: Context) {
         val trimmed = tracks.distinctBy { it.id }.take(15)
         val encoded = json.encodeToString(trimmed)
         context.dataStore.edit { it[Keys.CUSTOM_FLASH_CARD_TRACKS_JSON] = encoded }
+    }
+
+    val selectedSingersFlow: Flow<List<String>> = safePrefsData.map { prefs ->
+        val raw = prefs[Keys.SELECTED_SINGERS]
+        if (raw.isNullOrBlank()) {
+            listOf("Kaka", "Zain Zohaib", "Arijit Singh", "Karan Aujla", "Lakisha Rani")
+        } else {
+            raw.split("|").map { it.trim() }.filter { it.isNotBlank() }
+        }
+    }.distinctUntilChanged()
+
+    suspend fun saveSelectedSingers(singers: List<String>) {
+        val clean = singers.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
+        context.dataStore.edit { it[Keys.SELECTED_SINGERS] = clean.joinToString("|") }
     }
 
     val savedSessionFlow: Flow<SavedPlaybackSession> = safeSessionPrefsData.map { prefs ->

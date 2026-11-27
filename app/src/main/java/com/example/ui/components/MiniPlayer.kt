@@ -1,6 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,7 +64,21 @@ fun MiniPlayerBar(
 ) {
     val track = playerState.currentTrack ?: return
 
-    var dragAccumulated by remember { mutableFloatStateOf(0f) }
+    val spinAngle = if (playerState.isPlaying) {
+        val infiniteTransition = rememberInfiniteTransition(label = "mini_spin")
+        val angle by infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 8000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "mini_angle"
+        )
+        angle
+    } else {
+        0f
+    }
 
     Surface(
         modifier = modifier
@@ -65,21 +86,6 @@ fun MiniPlayerBar(
             .fillMaxWidth()
             .padding(horizontal = 20.dp, vertical = 4.dp)
             .clip(CircleShape)
-            .pointerInput(track.id) {
-                detectHorizontalDragGestures(
-                    onDragStart = { dragAccumulated = 0f },
-                    onHorizontalDrag = { _, dragAmount -> dragAccumulated += dragAmount },
-                    onDragEnd = {
-                        if (dragAccumulated < -72f) {
-                            onNext()
-                        } else if (dragAccumulated > 72f) {
-                            onPrevious()
-                        }
-                        dragAccumulated = 0f
-                    },
-                    onDragCancel = { dragAccumulated = 0f }
-                )
-            }
             .clickable(onClick = onOpenPlayer)
             .testTag("mini_player_bar"),
         shape = CircleShape,
@@ -166,6 +172,7 @@ fun MiniPlayerBar(
                         color = Color.White,
                         modifier = Modifier
                             .size(44.dp)
+                            .rotate(spinAngle)
                             .clip(ScallopedCircleShape())
                             .clickable(onClick = onTogglePlayPause)
                             .testTag("mini_player_play_pause")

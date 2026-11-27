@@ -232,3 +232,9 @@ data class AlbumCollection(
     val tracks: List<Track> = emptyList()
 )
 
+data class SimilarShelf(
+    val seedId: String,
+    val seedLabel: String,
+    val tracks: List<Track> = emptyList()
+)
+

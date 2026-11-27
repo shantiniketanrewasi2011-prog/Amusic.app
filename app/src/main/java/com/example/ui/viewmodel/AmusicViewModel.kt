@@ -50,6 +50,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 sealed interface FeedUiState {
@@ -133,6 +134,10 @@ class AmusicViewModel(
     ) { adminConfig, remoteBanner, dismissed ->
         if (dismissed) {
             null
+        } else if (!adminConfig.isUpdateActive && remoteBanner == null) {
+            null
+        } else if (remoteBanner != null) {
+            remoteBanner
         } else if (adminConfig.isUpdateActive) {
             val cleanWebsite = adminConfig.websiteUrl.trim()
                 .ifBlank { "https://arythm-ar.vercel.app" }
@@ -148,7 +153,7 @@ class AmusicViewModel(
                 sourceLabel = "New Version"
             )
         } else {
-            remoteBanner
+            null
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
@@ -165,6 +170,22 @@ class AmusicViewModel(
     ) { tracks, favs, dls ->
         tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val selectedSingers: StateFlow<List<String>> = preferences.selectedSingersFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("Kaka", "Zain Zohaib", "Arijit Singh", "Karan Aujla", "Lakisha Rani"))
+
+    private val _rawSimilarShelves = MutableStateFlow<List<com.example.model.SimilarShelf>>(emptyList())
+    val similarShelves: StateFlow<List<com.example.model.SimilarShelf>> = combine(
+        _rawSimilarShelves,
+        favoriteIds,
+        downloadedIds
+    ) { shelves, favs, dls ->
+        shelves.map { shelf ->
+            shelf.copy(
+                tracks = shelf.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _rawPersonalizedSongs = MutableStateFlow<List<Track>>(emptyList())
     val personalizedSongs: StateFlow<List<Track>> = combine(
@@ -391,13 +412,27 @@ class AmusicViewModel(
                     }
                 }
         }
+
+        viewModelScope.launch {
+            selectedSingers.collect { singers ->
+                runCatching {
+                    val shelves = repository.fetchSimilarShelves(singers)
+                    _rawSimilarShelves.value = shelves
+                }
+            }
+        }
+    }
+
+    fun saveSelectedSingers(singers: List<String>) {
+        viewModelScope.launch {
+            preferences.saveSelectedSingers(singers)
+            showMessage("Updated favorite singers")
+        }
     }
 
     fun checkRemoteUpdate(customUrl: String? = null) {
         viewModelScope.launch(Dispatchers.IO) {
-            val url = customUrl?.takeIf { it.isNotBlank() }
-                ?: preferences.getUpdateConfigOnce().remoteManifestUrl
-            val remote = NetworkModule.fetchRemoteUpdateManifest(url)
+            val remote = NetworkModule.fetchRemoteUpdateManifest(customUrl)
             if (remote != null) {
                 _remoteUpdateBanner.value = remote
             }
@@ -407,12 +442,41 @@ class AmusicViewModel(
     fun saveAdminUpdateConfig(config: AppUpdateConfig) {
         viewModelScope.launch {
             preferences.saveUpdateConfig(config)
-            if (config.isUpdateActive) {
-                _updateDismissed.value = false
-                showMessage("Update card active — will popup on launch & now")
-            } else {
-                showMessage("Update settings saved (Card hidden)")
+            val result = withContext(Dispatchers.IO) {
+                NetworkModule.publishUpdateToCloud(config)
             }
+            result.fold(
+                onSuccess = {
+                    if (config.isUpdateActive) {
+                        _updateDismissed.value = false
+                        _remoteUpdateBanner.value = ActiveUpdateBanner(
+                            versionCode = config.versionCode,
+                            versionName = config.versionName.trim().ifBlank { "2.0" },
+                            title = config.title.trim().ifBlank { "New Arythm Update Available" },
+                            message = config.message.trim().ifBlank {
+                                "Tap Update below to visit the official Arythm website."
+                            },
+                            updateUrl = config.websiteUrl.trim().ifBlank { "https://arythm-ar.vercel.app" },
+                            sourceLabel = "Live Update"
+                        )
+                        showMessage("Update published & broadcasted to all installed devices!")
+                    } else {
+                        _remoteUpdateBanner.value = null
+                        _updateDismissed.value = true
+                        showMessage("Update broadcast turned OFF for all devices")
+                    }
+                },
+                onFailure = { err ->
+                    if (config.isUpdateActive) {
+                        _updateDismissed.value = false
+                        showMessage("Saved locally, but cloud sync failed (${err.localizedMessage ?: "error"}). Check internet.")
+                    } else {
+                        _remoteUpdateBanner.value = null
+                        _updateDismissed.value = true
+                        showMessage("Saved locally (Broadcast OFF).")
+                    }
+                }
+            )
         }
     }
 

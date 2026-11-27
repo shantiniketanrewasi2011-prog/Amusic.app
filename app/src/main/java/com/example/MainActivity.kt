@@ -81,6 +81,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -239,6 +240,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     val personalizedAlbums by viewModel.personalizedAlbums.collectAsStateWithLifecycle()
     val personalizedSubtitle by viewModel.personalizedSubtitle.collectAsStateWithLifecycle()
     val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
+    val selectedSingers by viewModel.selectedSingers.collectAsStateWithLifecycle()
+    val similarShelves by viewModel.similarShelves.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -249,6 +252,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     var showMoreSheet by remember { mutableStateOf(false) }
     var showCustomizeCardsSheet by remember { mutableStateOf(false) }
+    var showSelectSingersDialog by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
     var optionsPlaylistId by remember { mutableStateOf<Long?>(null) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
@@ -501,6 +505,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 personalizedAlbums = personalizedAlbums,
                                 personalizedSubtitle = personalizedSubtitle,
                                 customFlashCardTracks = customFlashCardTracks,
+                                similarShelves = similarShelves,
                                 currentTrackId = playerState.currentTrack?.id,
                                 isPlaying = playerState.isPlaying,
                                 downloadingIds = downloadingIds,
@@ -526,6 +531,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onOpenSettings = { navController.navigate(AmusicRoute.Settings) },
                                 onOpenHdSoundStudio = { showEqualizerDialog = true },
                                 onOpenCustomizeCards = { showCustomizeCardsSheet = true },
+                                onOpenSelectSingers = { showSelectSingersDialog = true },
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
@@ -1015,6 +1021,18 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             onMoveTrack = viewModel::moveFlashCardTrack,
             onClearCustom = viewModel::clearCustomFlashCards,
             onDismiss = { showCustomizeCardsSheet = false }
+        )
+    }
+
+    // Select Favorite Singers Dialog
+    if (showSelectSingersDialog) {
+        SelectSingersDialog(
+            currentSingers = selectedSingers,
+            onSave = { updated ->
+                viewModel.saveSelectedSingers(updated)
+                showSelectSingersDialog = false
+            },
+            onDismiss = { showSelectSingersDialog = false }
         )
     }
 
@@ -1646,4 +1664,123 @@ private fun LaunchUpdateCardDialog(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SelectSingersDialog(
+    currentSingers: List<String>,
+    onSave: (List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var singersList by remember { mutableStateOf(currentSingers) }
+    var newSingerInput by remember { mutableStateOf("") }
+
+    val popularSuggestions = listOf("Kaka", "Zain Zohaib", "Arijit Singh", "Karan Aujla", "Lakisha Rani", "Shreya Ghoshal", "Darshan Raval", "Jubin Nautiyal", "Diljit Dosanjh", "A.R. Rahman")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Select Favorite Singers") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Add or pick your favorite singers to customize your Home similar shelves.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newSingerInput,
+                        onValueChange = { newSingerInput = it },
+                        label = { Text("Add custom singer") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("custom_singer_input")
+                    )
+                    Button(
+                        onClick = {
+                            val clean = newSingerInput.trim()
+                            if (clean.isNotBlank() && clean !in singersList) {
+                                singersList = singersList + clean
+                                newSingerInput = ""
+                            }
+                        },
+                        modifier = Modifier.testTag("add_singer_btn")
+                    ) {
+                        Text("Add")
+                    }
+                }
+
+                Text(
+                    text = "CURRENTLY SELECTED (${singersList.size})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    singersList.forEach { singer ->
+                        AssistChip(
+                            onClick = {
+                                if (singersList.size > 1) {
+                                    singersList = singersList.filterNot { it.equals(singer, ignoreCase = true) }
+                                }
+                            },
+                            label = { Text(singer) },
+                            trailingIcon = {
+                                Icon(Icons.Filled.Close, contentDescription = "Remove $singer", modifier = Modifier.size(14.dp))
+                            },
+                            modifier = Modifier.testTag("selected_singer_chip_${singer.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                Text(
+                    text = "POPULAR SUGGESTIONS",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    popularSuggestions.filter { sug -> singersList.none { it.equals(sug, ignoreCase = true) } }.forEach { sug ->
+                        AssistChip(
+                            onClick = { singersList = singersList + sug },
+                            label = { Text("+ $sug") },
+                            modifier = Modifier.testTag("suggest_singer_${sug.lowercase().replace(" ", "_")}")
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSave(singersList) },
+                modifier = Modifier.testTag("save_singers_btn")
+            ) {
+                Text("Save & Apply")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 
