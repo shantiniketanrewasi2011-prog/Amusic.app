@@ -7,14 +7,14 @@ enum class TrackSource(val label: String) {
     SAAVN("HD · 320K"),
     AUDIUS("HD · STREAM"),
     ITUNES("PREVIEW · 30S"),
-    YOUTUBE("YOUTUBE"),
+    YOUTUBE("VIDEO"),
     LOCAL("LOCAL HD"),
     OFFLINE("OFFLINE · HD")
 }
 
 @Serializable
 enum class AudioQualityTier(val title: String, val subtitle: String, val badgeLabel: String) {
-    HD_STUDIO("Full HD Studio", "320 kbps + 32-bit float DSP + 3D Surround", "FULL HD · 320K"),
+    HD_STUDIO("Full HD Studio", "320 kbps + 5-band HD DSP + 3D Surround", "FULL HD · 320K"),
     HIGH_320("High Quality 320K", "320 kbps crisp streaming without extra DSP", "HD · 320K"),
     DATA_SAVER("Balanced 160K", "160 kbps data-saving stream", "160K")
 }
@@ -96,11 +96,11 @@ data class HdAudioConfig(
 )
 
 data class AudioFormatDiagnostics(
-    val codec: String = "AAC / 32-bit Float PCM",
+    val codec: String = "AAC-LC · 320K HD PCM",
     val sampleRateHz: Int = 48_000,
     val channelCount: Int = 2,
     val bitrateKbps: Int = 320,
-    val floatOutputActive: Boolean = true,
+    val floatOutputActive: Boolean = false,
     val dspActive: Boolean = true,
     val bandCenterFreqHz: List<Int> = listOf(60, 230, 910, 3600, 14000),
     val bandMinMb: Int = -1500,
@@ -200,5 +200,35 @@ data class WrappedStats(
     val topTrackArtwork: String? = null,
     val topGenre: String = "Bollywood",
     val personaTitle: String = "Sound Explorer",
-    val personaSubtitle: String = "Start streaming Bollywood or local audio to unlock your Amusic Wrapped profile."
+    val personaSubtitle: String = "Start streaming Bollywood or local audio to unlock your Arythm Wrapped profile."
 )
+
+@Serializable
+data class AppUpdateConfig(
+    val isUpdateActive: Boolean = false,
+    val versionCode: Int = 2,
+    val versionName: String = "2.0",
+    val title: String = "New Arythm Update Available",
+    val message: String = "Faster HD streaming, improved landscape & portrait playback, and fresh visual polish are ready.",
+    val websiteUrl: String = "https://arythm-ar.vercel.app",
+    val remoteManifestUrl: String = "https://arythm-ar.vercel.app/update.json"
+)
+
+data class ActiveUpdateBanner(
+    val versionCode: Int,
+    val versionName: String,
+    val title: String,
+    val message: String,
+    val updateUrl: String,
+    val sourceLabel: String = "New Version"
+)
+
+data class AlbumCollection(
+    val id: String,
+    val title: String,
+    val artist: String,
+    val artworkUrl: String?,
+    val subtitle: String = "Album",
+    val tracks: List<Track> = emptyList()
+)
+

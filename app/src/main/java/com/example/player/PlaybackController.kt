@@ -26,6 +26,7 @@ import com.example.model.TrackSource
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -39,6 +40,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 data class PlayerUiState(
@@ -47,7 +49,6 @@ data class PlayerUiState(
     val currentIndex: Int = -1,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
-    val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val shuffleEnabled: Boolean = false,
     val repeatMode: RepeatModeOption = RepeatModeOption.OFF,
@@ -55,6 +56,7 @@ data class PlayerUiState(
     val playbackPitch: Float = 1.0f,
     val contentMode: PlayerContentMode = PlayerContentMode.SONG,
     val activeYouTubeVideoId: String? = null,
+    val videoCandidates: List<String> = emptyList(),
     val activeVideoUrl: String? = null,
     val isLoadingVideo: Boolean = false,
     val sleepTimerRemainingSec: Int = 0,
@@ -67,10 +69,21 @@ class PlaybackController(
     private val repository: MusicRepository,
     private val preferences: PreferencesRepository
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val controllerExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        _state.update {
+            it.copy(
+                isBuffering = false,
+                errorMessage = throwable.localizedMessage ?: "Playback action interrupted"
+            )
+        }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + controllerExceptionHandler)
 
     private val _state = MutableStateFlow(PlayerUiState())
     val state: StateFlow<PlayerUiState> = _state.asStateFlow()
+
+    private val _positionMs = MutableStateFlow(0L)
+    val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     val activeEqualizerPreset: StateFlow<EqualizerPreset> = PlaybackService.activePreset
     val hdAudioConfig: StateFlow<HdAudioConfig> = PlaybackService.hdConfig
@@ -86,11 +99,12 @@ class PlaybackController(
     private var sleepTimerJob: Job? = null
     private var saveSessionJob: Job? = null
     private var lastRecordedTrackId: String? = null
+    private var lastSavedPositionMs: Long = -1L
     private var autoSkipOnError: Boolean = true
     private var autoCreateQueue: Boolean = true
     private var sleepFadeOutEnabled: Boolean = true
     private var consecutiveErrorCount: Int = 0
-    private var hasCompletedInitialSync: Boolean = false
+    private val initialStateReady = CompletableDeferred<Unit>()
     private val retriedFallbackTrackIds = mutableSetOf<String>()
 
     @Volatile
@@ -131,10 +145,7 @@ class PlaybackController(
                 }
                 Player.STATE_ENDED -> {
                     val controller = mediaController ?: return
-                    if (_state.value.repeatMode == RepeatModeOption.OFF &&
-                        autoCreateQueue &&
-                        _state.value.contentMode != PlayerContentMode.VIDEO
-                    ) {
+                    if (_state.value.repeatMode == RepeatModeOption.OFF && autoCreateQueue) {
                         val current = _state.value.currentTrack ?: return
                         if (controller.hasNextMediaItem()) {
                             controller.seekToNextMediaItem()
@@ -152,11 +163,11 @@ class PlaybackController(
             val idx = controller.currentMediaItemIndex
             val queue = _state.value.queue
             val matchedTrack = queue.getOrNull(idx)
+            _positionMs.value = controller.currentPosition.coerceAtLeast(0L)
             _state.update {
                 it.copy(
                     currentIndex = idx,
                     currentTrack = matchedTrack ?: it.currentTrack,
-                    positionMs = controller.currentPosition.coerceAtLeast(0L),
                     durationMs = controller.duration.takeIf { d -> d > 0 }
                         ?: ((matchedTrack?.durationSec ?: 0L) * 1000L),
                     activeYouTubeVideoId = matchedTrack?.youtubeVideoId,
@@ -215,9 +226,7 @@ class PlaybackController(
                     }
                     controller.replaceMediaItem(currentIdx, patched.toMediaItem())
                     controller.prepare()
-                    if (_state.value.contentMode != PlayerContentMode.VIDEO) {
-                        controller.play()
-                    }
+                    controller.play()
                     return
                 }
             }
@@ -227,9 +236,7 @@ class PlaybackController(
                 _state.update { it.copy(isBuffering = true, errorMessage = null) }
                 controller.seekToNextMediaItem()
                 controller.prepare()
-                if (_state.value.contentMode != PlayerContentMode.VIDEO) {
-                    controller.play()
-                }
+                controller.play()
             } else {
                 val msg = "Stream unavailable (${error.errorCodeName.lowercase().replace('_', ' ')})."
                 _state.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = msg) }
@@ -239,14 +246,27 @@ class PlaybackController(
 
     init {
         scope.launch {
-            val settings = preferences.getSettingsOnce()
-            PlaybackService.applyHdAudioConfig(settings.hdAudioConfig)
-            JioSaavnHelper.preferredQualityTier = settings.audioQuality
-            ensureController()
+            try {
+                val settings = preferences.getSettingsOnce()
+                PlaybackService.applyHdAudioConfig(settings.hdAudioConfig)
+                JioSaavnHelper.preferredQualityTier = settings.audioQuality
+                autoSkipOnError = settings.autoSkipOnError
+                autoCreateQueue = settings.autoCreateQueue
+                sleepFadeOutEnabled = settings.sleepTimerFadeOut
+                restoreSavedSessionToMemory(settings)
+            } finally {
+                if (!initialStateReady.isCompleted) {
+                    initialStateReady.complete(Unit)
+                }
+            }
+            if (PlaybackService.isSessionActive) {
+                ensureController()
+            }
         }
     }
 
-    private suspend fun ensureController(): MediaController? {
+    private suspend fun ensureController(syncPendingQueue: Boolean = true): MediaController? {
+        initialStateReady.await()
         val existing = mediaController
         if (existing != null && existing.isConnected) {
             return existing
@@ -256,47 +276,88 @@ class PlaybackController(
             if (recheck != null && recheck.isConnected) {
                 return@withLock recheck
             }
-            val deferred = CompletableDeferred<MediaController?>()
-            val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-            val future = MediaController.Builder(context, sessionToken)
-                .setListener(controllerListener)
-                .buildAsync()
-            controllerFuture = future
-            future.addListener(
-                {
-                    runCatching {
-                        val controller = future.get()
-                        mediaController = controller
-                        controller.removeListener(playerListener)
-                        controller.addListener(playerListener)
-                        controller.playbackParameters = PlaybackParameters(
-                            _state.value.playbackSpeed,
-                            _state.value.playbackPitch
-                        )
-                        controller.repeatMode = _state.value.repeatMode.toPlayerRepeatMode()
-                        deferred.complete(controller)
-                    }.onFailure {
-                        deferred.complete(null)
-                    }
-                },
-                MoreExecutors.directExecutor()
-            )
-            val connected = deferred.await()
-            if (connected != null && !hasCompletedInitialSync) {
-                hasCompletedInitialSync = true
-                syncOrRestoreInitialSession(connected)
+            val connected = withTimeoutOrNull(4_500L) {
+                runCatching {
+                    val deferred = CompletableDeferred<MediaController?>()
+                    val sessionToken = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+                    val future = MediaController.Builder(context, sessionToken)
+                        .setListener(controllerListener)
+                        .buildAsync()
+                    controllerFuture = future
+                    future.addListener(
+                        {
+                            runCatching {
+                                val controller = future.get()
+                                mediaController = controller
+                                controller.removeListener(playerListener)
+                                controller.addListener(playerListener)
+                                controller.playbackParameters = PlaybackParameters(
+                                    _state.value.playbackSpeed,
+                                    _state.value.playbackPitch
+                                )
+                                controller.repeatMode = _state.value.repeatMode.toPlayerRepeatMode()
+                                deferred.complete(controller)
+                            }.onFailure {
+                                deferred.complete(null)
+                            }
+                        },
+                        MoreExecutors.directExecutor()
+                    )
+                    deferred.await()
+                }.getOrNull()
+            }
+            if (connected != null) {
+                runCatching { syncOrRestoreController(connected, syncPendingQueue) }
             }
             connected
         }
     }
 
-    private suspend fun syncOrRestoreInitialSession(controller: MediaController) {
+    private suspend fun restoreSavedSessionToMemory(settings: com.example.data.local.AmusicSettings) {
         val saved = preferences.getSavedSessionOnce()
-        val settings = preferences.getSettingsOnce()
         navSnapshot = saved
 
+        if (!settings.resumeLastSession || saved.queue.isEmpty()) {
+            _state.update { it.copy(repeatMode = settings.repeatMode) }
+            return
+        }
+
+        val offlineMap = repository.resolveOfflinePathsMap()
+        val resolvedQueue = saved.queue.map { item ->
+            val offlinePath = offlineMap[item.id]
+            if (offlinePath != null) item.copy(localPath = offlinePath) else item
+        }.filter { it.hasPlayableUri() }
+        if (resolvedQueue.isEmpty()) return
+
+        val safeIndex = saved.currentIndex.coerceIn(0, resolvedQueue.lastIndex)
+        val active = resolvedQueue[safeIndex]
+        val restoredMode = runCatching { PlayerContentMode.valueOf(saved.contentModeName) }
+            .getOrDefault(PlayerContentMode.SONG)
+            .let { if (it == PlayerContentMode.VIDEO) PlayerContentMode.SONG else it }
+        val safePos = saved.positionMs.coerceAtLeast(0L)
+
+        _positionMs.value = safePos
+        _state.update {
+            it.copy(
+                currentTrack = active,
+                queue = resolvedQueue,
+                currentIndex = safeIndex,
+                isPlaying = false,
+                isBuffering = false,
+                durationMs = (active.durationSec * 1000L).coerceAtLeast(safePos),
+                shuffleEnabled = saved.shuffleEnabled,
+                repeatMode = settings.repeatMode,
+                contentMode = restoredMode,
+                activeYouTubeVideoId = active.youtubeVideoId,
+                activeVideoUrl = active.videoUrl
+            )
+        }
+    }
+
+    private suspend fun syncOrRestoreController(controller: MediaController, syncPendingQueue: Boolean) {
         if (controller.mediaItemCount > 0 && controller.currentMediaItem != null) {
             // PlaybackService is already running in background — sync UI seamlessly without interrupting audio
+            val saved = preferences.getSavedSessionOnce()
             val liveIndex = controller.currentMediaItemIndex.coerceAtLeast(0)
             val reconstructedQueue = if (saved.queue.size == controller.mediaItemCount) {
                 saved.queue
@@ -307,7 +368,7 @@ class PlaybackController(
                     matched ?: Track(
                         id = item.mediaId.ifBlank { "media_$i" },
                         title = item.mediaMetadata.title?.toString().orEmpty().ifBlank { "Now Playing" },
-                        artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Amusic" },
+                        artist = item.mediaMetadata.artist?.toString().orEmpty().ifBlank { "Arythm" },
                         album = item.mediaMetadata.albumTitle?.toString().orEmpty(),
                         artworkUrl = item.mediaMetadata.artworkUri?.toString(),
                         streamUrl = item.localConfiguration?.uri?.toString().orEmpty(),
@@ -316,13 +377,13 @@ class PlaybackController(
                 }
             }
             val active = reconstructedQueue.getOrNull(liveIndex)
+            _positionMs.value = controller.currentPosition.coerceAtLeast(0L)
             _state.update {
                 it.copy(
                     currentTrack = active,
                     queue = reconstructedQueue,
                     currentIndex = liveIndex,
                     isPlaying = controller.isPlaying,
-                    positionMs = controller.currentPosition.coerceAtLeast(0L),
                     durationMs = controller.duration.takeIf { d -> d > 0L }
                         ?: ((active?.durationSec ?: 0L) * 1000L),
                     shuffleEnabled = controller.shuffleModeEnabled,
@@ -335,41 +396,24 @@ class PlaybackController(
             return
         }
 
-        // Cold start after app was closed: restore last track, queue, and exact position paused ready to resume
-        if (settings.resumeLastSession && saved.queue.isNotEmpty()) {
-            val resolvedQueue = saved.queue.map { item ->
-                val offlinePath = repository.resolveOfflinePath(item.id)
-                if (offlinePath != null) item.copy(localPath = offlinePath) else item
-            }
-            val safeIndex = saved.currentIndex.coerceIn(0, resolvedQueue.lastIndex)
-            val active = resolvedQueue[safeIndex]
-            val restoredMode = runCatching { PlayerContentMode.valueOf(saved.contentModeName) }
-                .getOrDefault(PlayerContentMode.SONG)
-                .let { if (it == PlayerContentMode.VIDEO) PlayerContentMode.SONG else it }
-            val safePos = saved.positionMs.coerceAtLeast(0L)
+        if (!syncPendingQueue) return
 
-            _state.update {
-                it.copy(
-                    currentTrack = active,
-                    queue = resolvedQueue,
-                    currentIndex = safeIndex,
-                    isPlaying = false,
-                    isBuffering = false,
-                    positionMs = safePos,
-                    durationMs = (active.durationSec * 1000L).coerceAtLeast(safePos),
-                    shuffleEnabled = saved.shuffleEnabled,
-                    repeatMode = settings.repeatMode,
-                    contentMode = restoredMode,
-                    activeYouTubeVideoId = active.youtubeVideoId,
-                    activeVideoUrl = active.videoUrl
+        // Push restored in-memory queue into newly started PlaybackService ready to play
+        val currentState = _state.value
+        if (currentState.queue.isNotEmpty()) {
+            val safeIndex = currentState.currentIndex.coerceIn(0, currentState.queue.lastIndex)
+            val safePos = _positionMs.value.coerceAtLeast(0L)
+            runCatching {
+                controller.repeatMode = currentState.repeatMode.toPlayerRepeatMode()
+                controller.shuffleModeEnabled = currentState.shuffleEnabled
+                controller.playbackParameters = PlaybackParameters(
+                    currentState.playbackSpeed,
+                    currentState.playbackPitch
                 )
+                controller.setMediaItems(currentState.queue.map { it.toMediaItem() }, safeIndex, safePos)
+                controller.prepare()
+                controller.pause()
             }
-
-            controller.repeatMode = settings.repeatMode.toPlayerRepeatMode()
-            controller.shuffleModeEnabled = saved.shuffleEnabled
-            controller.setMediaItems(resolvedQueue.map { it.toMediaItem() }, safeIndex, safePos)
-            controller.prepare()
-            controller.pause()
         }
     }
 
@@ -407,27 +451,32 @@ class PlaybackController(
         retriedFallbackTrackIds.clear()
 
         playJob = scope.launch {
-            val baseQueue = queue.filter { it.streamUrl.isNotBlank() || !it.localPath.isNullOrBlank() }
-            val normalizedQueue = if (baseQueue.any { it.id == track.id }) {
-                baseQueue
-            } else {
-                listOf(track) + baseQueue
+            val baseQueue = queue.filter { it.hasPlayableUri() }
+            val normalizedQueue = when {
+                baseQueue.any { it.id == track.id } -> baseQueue
+                track.hasPlayableUri() -> listOf(track) + baseQueue
+                baseQueue.isNotEmpty() -> baseQueue
+                else -> {
+                    _state.update { it.copy(isBuffering = false, errorMessage = "No playable stream URL for this track.") }
+                    return@launch
+                }
             }
             val startIndex = normalizedQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
 
+            val offlineMap = repository.resolveOfflinePathsMap()
             val resolvedQueue = normalizedQueue.map { item ->
-                val offlinePath = repository.resolveOfflinePath(item.id)
+                val offlinePath = offlineMap[item.id]
                 if (offlinePath != null) item.copy(localPath = offlinePath) else item
             }
-            val activeTrack = resolvedQueue[startIndex]
+            val activeTrack = resolvedQueue.getOrNull(startIndex) ?: return@launch
 
+            _positionMs.value = 0L
             _state.update {
                 it.copy(
                     currentTrack = activeTrack,
                     queue = resolvedQueue,
                     currentIndex = startIndex,
                     isBuffering = _state.value.contentMode != PlayerContentMode.VIDEO,
-                    positionMs = 0L,
                     durationMs = activeTrack.durationSec * 1000L,
                     activeYouTubeVideoId = activeTrack.youtubeVideoId,
                     activeVideoUrl = activeTrack.videoUrl,
@@ -435,7 +484,7 @@ class PlaybackController(
                 )
             }
 
-            val controller = ensureController() ?: return@launch
+            val controller = ensureController(syncPendingQueue = false) ?: return@launch
             val mediaItems = resolvedQueue.map { it.toMediaItem() }
             controller.volume = 1.0f
             controller.repeatMode = _state.value.repeatMode.toPlayerRepeatMode()
@@ -467,10 +516,11 @@ class PlaybackController(
             }
 
             val latestIds = _state.value.queue.map { it.id }.toSet()
+            val offlineMap = repository.resolveOfflinePathsMap()
             val fresh = related
                 .filter { it.id !in latestIds }
                 .map { item ->
-                    val offlinePath = repository.resolveOfflinePath(item.id)
+                    val offlinePath = offlineMap[item.id]
                     if (offlinePath != null) item.copy(localPath = offlinePath) else item
                 }
             if (fresh.isEmpty()) return@launch
@@ -488,8 +538,9 @@ class PlaybackController(
             val existingIds = _state.value.queue.map { it.id }.toSet()
             val related = repository.fetchRelatedTracks(seedTrack, excludeIds = existingIds, limit = 10)
             if (related.isEmpty()) return@launch
+            val offlineMap = repository.resolveOfflinePathsMap()
             val fresh = related.filter { it.id !in existingIds }.map { item ->
-                val offlinePath = repository.resolveOfflinePath(item.id)
+                val offlinePath = offlineMap[item.id]
                 if (offlinePath != null) item.copy(localPath = offlinePath) else item
             }
             if (fresh.isEmpty()) return@launch
@@ -512,20 +563,20 @@ class PlaybackController(
         _state.update { it.copy(contentMode = mode) }
         scheduleSessionSave()
         if (mode == PlayerContentMode.VIDEO && prevMode != PlayerContentMode.VIDEO) {
-            mediaController?.pause()
+            // Keep app ExoPlayer audio playing in sync with muted video stage
             resolveYouTubeForCurrentTrack()
-        } else if (mode != PlayerContentMode.VIDEO && prevMode == PlayerContentMode.VIDEO) {
-            videoLookupJob?.cancel()
-            _state.update { it.copy(isLoadingVideo = false) }
             scope.launch {
                 val controller = ensureController() ?: return@launch
-                if (_state.value.currentTrack != null) {
+                if (_state.value.currentTrack != null && !controller.isPlaying) {
                     if (controller.playbackState == Player.STATE_IDLE) {
                         controller.prepare()
                     }
                     controller.play()
                 }
             }
+        } else if (mode != PlayerContentMode.VIDEO && prevMode == PlayerContentMode.VIDEO) {
+            videoLookupJob?.cancel()
+            _state.update { it.copy(isLoadingVideo = false) }
         }
     }
 
@@ -533,16 +584,37 @@ class PlaybackController(
         resolveYouTubeForCurrentTrack(forceRefresh = true)
     }
 
+    fun tryNextVideoCandidate(): Boolean {
+        val currentId = _state.value.activeYouTubeVideoId
+        val candidates = _state.value.videoCandidates
+        val idx = candidates.indexOf(currentId)
+        val nextId = if (idx >= 0 && idx + 1 < candidates.size) candidates[idx + 1] else null
+        return if (nextId != null) {
+            _state.update { it.copy(activeYouTubeVideoId = nextId) }
+            true
+        } else {
+            false
+        }
+    }
+
     private fun resolveYouTubeForCurrentTrack(forceRefresh: Boolean = false) {
         val track = _state.value.currentTrack ?: return
         if (!forceRefresh && !track.youtubeVideoId.isNullOrBlank()) {
-            _state.update { it.copy(activeYouTubeVideoId = track.youtubeVideoId, isLoadingVideo = false) }
+            val existing = _state.value.videoCandidates.ifEmpty { listOf(track.youtubeVideoId) }
+            _state.update {
+                it.copy(
+                    activeYouTubeVideoId = track.youtubeVideoId,
+                    videoCandidates = existing,
+                    isLoadingVideo = false
+                )
+            }
             return
         }
         videoLookupJob?.cancel()
         videoLookupJob = scope.launch {
             _state.update { it.copy(isLoadingVideo = true) }
-            val ytId = repository.findYouTubeVideoId(track)
+            val candidates = repository.findCandidateVideoIds(track)
+            val ytId = candidates.firstOrNull()
             if (_state.value.currentTrack?.id == track.id) {
                 val updatedTrack = if (!ytId.isNullOrBlank()) track.copy(youtubeVideoId = ytId) else track
                 val updatedQueue = _state.value.queue.map { if (it.id == track.id) updatedTrack else it }
@@ -551,6 +623,7 @@ class PlaybackController(
                         currentTrack = updatedTrack,
                         queue = updatedQueue,
                         activeYouTubeVideoId = ytId,
+                        videoCandidates = candidates,
                         isLoadingVideo = false
                     )
                 }
@@ -587,10 +660,11 @@ class PlaybackController(
                 playTrack(track, listOf(track))
                 return@launch
             }
+            val controller = ensureController()
             val offlinePath = repository.resolveOfflinePath(track.id)
             val resolved = if (offlinePath != null) track.copy(localPath = offlinePath) else track
             _state.update { it.copy(queue = it.queue + resolved) }
-            ensureController()?.addMediaItem(resolved.toMediaItem())
+            controller?.addMediaItem(resolved.toMediaItem())
             scheduleSessionSave()
         }
     }
@@ -602,12 +676,14 @@ class PlaybackController(
                 playTrack(track, listOf(track))
                 return@launch
             }
+            val controller = ensureController()
             val offlinePath = repository.resolveOfflinePath(track.id)
             val resolved = if (offlinePath != null) track.copy(localPath = offlinePath) else track
-            val insertIndex = (_state.value.currentIndex + 1).coerceIn(0, currentQueue.size)
-            val updated = currentQueue.toMutableList().apply { add(insertIndex, resolved) }
+            val latestQueue = _state.value.queue
+            val insertIndex = (_state.value.currentIndex + 1).coerceIn(0, latestQueue.size)
+            val updated = latestQueue.toMutableList().apply { add(insertIndex, resolved) }
             _state.update { it.copy(queue = updated) }
-            ensureController()?.addMediaItem(insertIndex, resolved.toMediaItem())
+            controller?.addMediaItem(insertIndex, resolved.toMediaItem())
             scheduleSessionSave()
         }
     }
@@ -671,9 +747,7 @@ class PlaybackController(
                 consecutiveErrorCount = 0
                 controller.seekToDefaultPosition(index)
                 controller.prepare()
-                if (_state.value.contentMode != PlayerContentMode.VIDEO) {
-                    controller.play()
-                }
+                controller.play()
                 scheduleSessionSave()
             }
         }
@@ -712,10 +786,9 @@ class PlaybackController(
     }
 
     fun seekTo(positionMs: Long) {
-        val controller = mediaController ?: return
         val clamped = positionMs.coerceAtLeast(0L)
-        controller.seekTo(clamped)
-        _state.update { it.copy(positionMs = clamped) }
+        _positionMs.value = clamped
+        mediaController?.seekTo(clamped)
         scheduleSessionSave()
     }
 
@@ -726,7 +799,7 @@ class PlaybackController(
             if (controller.hasNextMediaItem()) {
                 controller.seekToNextMediaItem()
                 controller.prepare()
-                if (_state.value.contentMode != PlayerContentMode.VIDEO) controller.play()
+                controller.play()
             } else if (_state.value.queue.isNotEmpty()) {
                 val current = _state.value.currentTrack
                 if (autoCreateQueue && current != null && _state.value.repeatMode == RepeatModeOption.OFF) {
@@ -734,7 +807,7 @@ class PlaybackController(
                 } else {
                     controller.seekToDefaultPosition(0)
                     controller.prepare()
-                    if (_state.value.contentMode != PlayerContentMode.VIDEO) controller.play()
+                    controller.play()
                 }
             }
         }
@@ -749,7 +822,7 @@ class PlaybackController(
             } else if (controller.hasPreviousMediaItem()) {
                 controller.seekToPreviousMediaItem()
                 controller.prepare()
-                if (_state.value.contentMode != PlayerContentMode.VIDEO) controller.play()
+                controller.play()
             } else {
                 controller.seekTo(0L)
             }
@@ -842,7 +915,8 @@ class PlaybackController(
 
     fun persistSessionImmediately() {
         val current = _state.value
-        val livePos = mediaController?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
+        val livePos = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+        lastSavedPositionMs = livePos
         val session = navSnapshot.copy(
             queue = current.queue,
             currentIndex = current.currentIndex,
@@ -858,9 +932,10 @@ class PlaybackController(
     private fun scheduleSessionSave() {
         saveSessionJob?.cancel()
         saveSessionJob = scope.launch {
-            delay(250L)
+            delay(350L)
             val current = _state.value
-            val livePos = mediaController?.currentPosition?.coerceAtLeast(0L) ?: current.positionMs
+            val livePos = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+            lastSavedPositionMs = livePos
             val session = navSnapshot.copy(
                 queue = current.queue,
                 currentIndex = current.currentIndex,
@@ -879,18 +954,23 @@ class PlaybackController(
             while (isActive) {
                 syncProgressFromPlayer()
                 tickCount++
-                if (tickCount % 12 == 0) {
-                    val current = _state.value
-                    val session = navSnapshot.copy(
-                        queue = current.queue,
-                        currentIndex = current.currentIndex,
-                        positionMs = current.positionMs,
-                        shuffleEnabled = current.shuffleEnabled,
-                        contentModeName = current.contentMode.name
-                    )
-                    launch { preferences.savePlaybackSession(session) }
+                // Periodic checkpoint every ~15s only when position meaningfully advanced
+                if (tickCount % 38 == 0) {
+                    val livePos = _positionMs.value
+                    if (kotlin.math.abs(livePos - lastSavedPositionMs) >= 5_000L) {
+                        lastSavedPositionMs = livePos
+                        val current = _state.value
+                        val session = navSnapshot.copy(
+                            queue = current.queue,
+                            currentIndex = current.currentIndex,
+                            positionMs = livePos,
+                            shuffleEnabled = current.shuffleEnabled,
+                            contentModeName = current.contentMode.name
+                        )
+                        launch { preferences.savePlaybackSession(session) }
+                    }
                 }
-                delay(250L)
+                delay(400L)
             }
         }
     }
@@ -898,13 +978,17 @@ class PlaybackController(
     private fun syncProgressFromPlayer() {
         val controller = mediaController ?: return
         val reportedDuration = controller.duration.takeIf { it > 0L }
-        val duration = reportedDuration ?: ((_state.value.currentTrack?.durationSec ?: 0L) * 1000L)
-        _state.update {
-            it.copy(
-                positionMs = controller.currentPosition.coerceAtLeast(0L),
-                durationMs = duration.coerceAtLeast(0L),
-                isPlaying = controller.isPlaying
-            )
+        val duration = (reportedDuration ?: ((_state.value.currentTrack?.durationSec ?: 0L) * 1000L))
+            .coerceAtLeast(0L)
+        _positionMs.value = controller.currentPosition.coerceAtLeast(0L)
+        val playing = controller.isPlaying
+        if (_state.value.durationMs != duration || _state.value.isPlaying != playing) {
+            _state.update {
+                it.copy(
+                    durationMs = duration,
+                    isPlaying = playing
+                )
+            }
         }
     }
 
@@ -929,14 +1013,23 @@ class PlaybackController(
         else -> RepeatModeOption.OFF
     }
 
+    private fun Track.hasPlayableUri(): Boolean {
+        if (!localPath.isNullOrBlank()) {
+            if (localPath.startsWith("content://") || File(localPath).exists()) return true
+        }
+        return streamUrl.isNotBlank()
+    }
+
     private fun Track.toMediaItem(): MediaItem {
         val uri: Uri = when {
             !localPath.isNullOrBlank() && localPath.startsWith("content://") -> localPath.toUri()
-            !localPath.isNullOrBlank() -> Uri.fromFile(File(localPath))
-            else -> streamUrl.toUri()
+            !localPath.isNullOrBlank() && File(localPath).exists() -> Uri.fromFile(File(localPath))
+            else -> runCatching { streamUrl.trim().toUri() }.getOrDefault(Uri.EMPTY)
         }
-        val artworkUri = artworkUrl?.let { url ->
-            if (url.startsWith("/")) Uri.fromFile(File(url)) else url.toUri()
+        val artworkUri = artworkUrl?.takeIf { it.isNotBlank() }?.let { url ->
+            runCatching {
+                if (url.startsWith("/")) Uri.fromFile(File(url)) else url.toUri()
+            }.getOrNull()
         }
         val metadata = MediaMetadata.Builder()
             .setTitle(title)

@@ -73,6 +73,7 @@ fun AiHubScreen(
     onReadMood: (String) -> Unit,
     onSaveMoodPlaylist: (MoodReadingResult) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
     onAnalyzeCurrentSongDna: (Track) -> Unit,
@@ -359,6 +360,7 @@ fun AiHubScreen(
                             isDownloading = track.id in downloadingIds,
                             onClick = { onPlayTrack(track, res.tracks) },
                             onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
                             onMoreClick = { onOpenTrackOptions(track) }
                         )
                     }

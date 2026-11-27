@@ -57,7 +57,7 @@ fun WrappedScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Amusic Wrapped") },
+                title = { Text("Arythm Wrapped") },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,

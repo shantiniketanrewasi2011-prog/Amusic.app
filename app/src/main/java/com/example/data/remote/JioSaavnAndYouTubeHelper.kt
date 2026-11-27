@@ -186,7 +186,9 @@ object JioSaavnHelper {
 object YouTubeLookupHelper {
     private val videoIdRegex = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""")
 
-    fun findBestVideoId(query: String): String? = runCatching {
+    fun findBestVideoId(query: String): String? = findCandidateVideoIds(query, limit = 1).firstOrNull()
+
+    fun findCandidateVideoIds(query: String, limit: Int = 3): List<String> = runCatching {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "https://www.youtube.com/results?search_query=$encoded"
         val request = Request.Builder()
@@ -200,13 +202,24 @@ object YouTubeLookupHelper {
             .build()
 
         NetworkModule.okHttpClient.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return@runCatching null
+            if (!response.isSuccessful) return@runCatching emptyList()
             val html = response.body?.string().orEmpty()
-            // Prefer videoRenderer matches in ytInitialData over sidebar shorts/promos
             val rendererIdx = html.indexOf("\"videoRenderer\":")
             val searchSlice = if (rendererIdx >= 0) html.substring(rendererIdx) else html
-            videoIdRegex.find(searchSlice)?.groupValues?.getOrNull(1)
-                ?: videoIdRegex.find(html)?.groupValues?.getOrNull(1)
+            val matches = videoIdRegex.findAll(searchSlice)
+                .mapNotNull { it.groupValues.getOrNull(1) }
+                .distinct()
+                .take(limit)
+                .toList()
+            if (matches.isNotEmpty()) {
+                matches
+            } else {
+                videoIdRegex.findAll(html)
+                    .mapNotNull { it.groupValues.getOrNull(1) }
+                    .distinct()
+                    .take(limit)
+                    .toList()
+            }
         }
-    }.getOrNull()
+    }.getOrDefault(emptyList())
 }

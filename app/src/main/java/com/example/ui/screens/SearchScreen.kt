@@ -112,6 +112,7 @@ fun SearchScreen(
     onSubmitSearch: (String) -> Unit,
     onClearRecentSearches: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
@@ -432,6 +433,7 @@ fun SearchScreen(
                                     isDownloading = track.id in downloadingIds,
                                     onClick = { onPlayTrack(track, searchFeed.tracks) },
                                     onFavoriteClick = { onToggleFavorite(track) },
+                                    onAddToQueue = { onAddToQueue(track) },
                                     onMoreClick = { onOpenTrackOptions(track) }
                                 )
                             }

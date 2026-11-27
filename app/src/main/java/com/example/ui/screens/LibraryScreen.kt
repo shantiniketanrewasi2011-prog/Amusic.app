@@ -90,6 +90,7 @@ fun LibraryScreen(
     onOpenPlaylist: (Playlist) -> Unit,
     onOpenWrapped: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
@@ -199,7 +200,7 @@ fun LibraryScreen(
                         modifier = Modifier.weight(1f)
                     )
                     LibrarySummaryTile(
-                        title = "Amusic Wrapped",
+                        title = "Arythm Wrapped",
                         count = "View stats",
                         icon = Icons.Filled.AutoAwesome,
                         accent = MaterialTheme.colorScheme.primary,
@@ -237,7 +238,7 @@ fun LibraryScreen(
                         EmptyLibraryCard(
                             icon = Icons.AutoMirrored.Filled.QueueMusic,
                             title = "No custom playlists yet",
-                            subtitle = "Tap \"+ New\" above to build your first Amusic playlist."
+                            subtitle = "Tap \"+ New\" above to build your first Arythm playlist."
                         )
                     }
                 } else {
@@ -326,6 +327,7 @@ fun LibraryScreen(
                                 isDownloading = track.id in downloadingIds,
                                 onClick = { onPlayTrack(track, favorites) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
@@ -365,6 +367,7 @@ fun LibraryScreen(
                                 isDownloading = track.id in downloadingIds,
                                 onClick = { onPlayTrack(track, downloads) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
@@ -398,6 +401,7 @@ fun LibraryScreen(
                                 isDownloading = false,
                                 onClick = { onPlayTrack(track, localTracks) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
@@ -411,7 +415,7 @@ fun LibraryScreen(
                         EmptyLibraryCard(
                             icon = Icons.Filled.History,
                             title = "No playback history yet",
-                            subtitle = "Tracks you play automatically appear here and feed your Amusic Wrapped stats."
+                            subtitle = "Tracks you play automatically appear here and feed your Arythm Wrapped stats."
                         )
                     }
                 } else {
@@ -436,6 +440,7 @@ fun LibraryScreen(
                                 isDownloading = track.id in downloadingIds,
                                 onClick = { onPlayTrack(track, recentHistory) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }

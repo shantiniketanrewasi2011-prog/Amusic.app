@@ -3,9 +3,11 @@ package com.example
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -41,21 +43,27 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
 import androidx.compose.material.icons.outlined.Psychology
@@ -67,10 +75,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
@@ -100,6 +110,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
@@ -109,12 +121,14 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import com.example.model.ActiveUpdateBanner
 import com.example.model.EqualizerPreset
 import com.example.model.PlayerContentMode
 import com.example.model.Track
 import com.example.ui.components.AddToPlaylistDialog
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.CreatePlaylistDialog
+import com.example.ui.components.CustomizeFlashCardsSheet
 import com.example.ui.components.HdSoundStudioSheet
 import com.example.ui.components.MiniPlayerBar
 import com.example.ui.components.TrackOptionsSheet
@@ -219,6 +233,12 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     val songDnaState by viewModel.songDnaState.collectAsStateWithLifecycle()
     val listenTogetherRoom by viewModel.listenTogetherRoom.collectAsStateWithLifecycle()
     val wrappedStats by viewModel.wrappedStats.collectAsStateWithLifecycle()
+    val adminUpdateConfig by viewModel.adminUpdateConfig.collectAsStateWithLifecycle()
+    val activeUpdateBanner by viewModel.activeUpdateBanner.collectAsStateWithLifecycle()
+    val personalizedSongs by viewModel.personalizedSongs.collectAsStateWithLifecycle()
+    val personalizedAlbums by viewModel.personalizedAlbums.collectAsStateWithLifecycle()
+    val personalizedSubtitle by viewModel.personalizedSubtitle.collectAsStateWithLifecycle()
+    val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -228,6 +248,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     var showWelcomeSplash by rememberSaveable { mutableStateOf(true) }
 
     var showMoreSheet by remember { mutableStateOf(false) }
+    var showCustomizeCardsSheet by remember { mutableStateOf(false) }
     var optionsTrack by remember { mutableStateOf<Track?>(null) }
     var optionsPlaylistId by remember { mutableStateOf<Long?>(null) }
     var trackForPlaylist by remember { mutableStateOf<Track?>(null) }
@@ -256,15 +277,34 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         }
     }
 
+    fun openWebsite(url: String = "https://arythm-ar.vercel.app") {
+        val cleanUrl = url.trim().let {
+            if (it.startsWith("http://") || it.startsWith("https://")) it
+            else "https://$it"
+        }
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            viewModel.showMessage("Unable to open $cleanUrl")
+        }
+    }
+
     fun shareTrack(track: Track) {
         val sendIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "Listening to \"${track.title}\" by ${track.artist} on Amusic (by Ayush Raj)"
+                "Listening to \"${track.title}\" by ${track.artist} on Arythm (by Ayush Raj)"
             )
         }
-        context.startActivity(Intent.createChooser(sendIntent, "Share Song"))
+        runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Song"))
+        }.onFailure {
+            viewModel.showMessage("No share app available on this device")
+        }
     }
 
     fun shareLyricQuote(track: Track, lyricLine: String) {
@@ -272,10 +312,14 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             type = "text/plain"
             putExtra(
                 Intent.EXTRA_TEXT,
-                "\"$lyricLine\"\n— ${track.title} by ${track.artist} (Amusic)"
+                "\"$lyricLine\"\n— ${track.title} by ${track.artist} (Arythm)"
             )
         }
-        context.startActivity(Intent.createChooser(sendIntent, "Share Lyric Quote"))
+        runCatching {
+            context.startActivity(Intent.createChooser(sendIntent, "Share Lyric Quote"))
+        }.onFailure {
+            viewModel.showMessage("No share app available on this device")
+        }
     }
 
     fun openSongDna(track: Track) {
@@ -387,7 +431,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isUltraWide = maxWidth >= 1100.dp
+        val useNavigationRail = maxWidth >= 600.dp
 
         Scaffold(
             snackbarHost = {
@@ -403,7 +447,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (isUltraWide && !isPlayerExpanded) {
+                if (useNavigationRail && !isPlayerExpanded) {
                     NavigationRail(
                         modifier = Modifier
                             .fillMaxHeight()
@@ -453,6 +497,10 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 trendingSongs = trendingSongs,
                                 curatedPlaylists = curatedPlaylists,
                                 recentHistory = recentHistory,
+                                personalizedSongs = personalizedSongs,
+                                personalizedAlbums = personalizedAlbums,
+                                personalizedSubtitle = personalizedSubtitle,
+                                customFlashCardTracks = customFlashCardTracks,
                                 currentTrackId = playerState.currentTrack?.id,
                                 isPlaying = playerState.isPlaying,
                                 downloadingIds = downloadingIds,
@@ -462,6 +510,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onOpenTrackOptions = { track ->
                                     optionsPlaylistId = null
@@ -476,6 +525,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onOpenListenTogether = { navController.navigate(AmusicRoute.ListenTogether) },
                                 onOpenSettings = { navController.navigate(AmusicRoute.Settings) },
                                 onOpenHdSoundStudio = { showEqualizerDialog = true },
+                                onOpenCustomizeCards = { showCustomizeCardsSheet = true },
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
@@ -499,6 +549,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
@@ -525,6 +576,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onOpenTrackOptions = { track ->
                                     optionsPlaylistId = null
@@ -560,6 +612,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
@@ -591,7 +644,12 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onSetAudioQuality = viewModel::setAudioQuality,
                                 onSetResumeLastSession = viewModel::setResumeLastSession,
                                 onSetSleepTimerFadeOut = viewModel::setSleepTimerFadeOut,
-                                onOpenHdSoundStudio = { showEqualizerDialog = true }
+                                onOpenHdSoundStudio = { showEqualizerDialog = true },
+                                adminUpdateConfig = adminUpdateConfig,
+                                onOpenWebsite = { openWebsite() },
+                                onSaveAdminUpdateConfig = viewModel::saveAdminUpdateConfig,
+                                onPreviewUpdateCard = viewModel::previewUpdateCard,
+                                onCheckRemoteUpdate = viewModel::checkRemoteUpdate
                             )
                         }
 
@@ -611,6 +669,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onToggleFavorite = viewModel::toggleFavorite,
                                 onOpenTrackOptions = { track ->
                                     optionsPlaylistId = null
@@ -648,6 +707,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
                                 },
+                                onAddToQueue = viewModel::addToQueue,
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
@@ -674,6 +734,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                         ensureNotificationPermission()
                                         viewModel.playTrack(track, queue)
                                     },
+                                    onAddToQueue = viewModel::addToQueue,
                                     onShufflePlay = { tracks ->
                                         ensureNotificationPermission()
                                         viewModel.shufflePlayAll(tracks)
@@ -683,7 +744,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     onOpenTrackOptions = { track ->
                                         optionsPlaylistId = null
                                         optionsTrack = track
-                                    }
+                                    },
+                                    onEnsureLoaded = { viewModel.ensureCuratedPlaylistLoaded(args.curatedId) }
                                 )
                             } else {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -715,6 +777,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                             if (playerState.currentTrack != null) {
                                 MiniPlayerBar(
                                     playerState = playerState,
+                                    positionMsFlow = viewModel.playbackPositionMs,
                                     hdAudioActive = hdConfig.hdAudioEnabled,
                                     onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
                                     onPrevious = { viewModel.playbackController.skipPrevious() },
@@ -723,7 +786,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 )
                             }
 
-                            if (!isUltraWide && isTopLevelRoute) {
+                            if (!useNavigationRail && isTopLevelRoute) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 EchoFloatingBottomNav(
                                     items = topNavItems,
@@ -750,6 +813,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             if (activeTrack != null) {
                 PlayerScreen(
                     playerState = playerState,
+                    positionMsFlow = viewModel.playbackPositionMs,
                     playerStyle = settings.playerStyle,
                     showAudioBadge = settings.showAudioQualityBadge,
                     hdAudioEnabled = hdConfig.hdAudioEnabled,
@@ -777,6 +841,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                     onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
                     onSelectContentMode = viewModel::setPlayerContentMode,
                     onRefreshYouTubeVideo = { viewModel.playbackController.refreshYouTubeVideo() },
+                    onTryNextVideoCandidate = { viewModel.playbackController.tryNextVideoCandidate() },
                     onStartAiRadio = {
                         ensureNotificationPermission()
                         viewModel.startAiRadio(it)
@@ -808,7 +873,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             }
         }
 
-        // Welcome to Amusic Splash Screen on Launch
+        // Welcome to Arythm Splash Screen on Launch
         AnimatedVisibility(
             visible = showWelcomeSplash,
             exit = fadeOut(animationSpec = tween(durationMillis = 480))
@@ -819,7 +884,19 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         }
     }
 
-    // Echo-style More / Account Sheet (matching Screenshot 9)
+    // Launch Update Card — only shown when an update is published in Admin Panel or update.json
+    val currentBanner = activeUpdateBanner
+    if (!showWelcomeSplash && currentBanner != null) {
+        LaunchUpdateCardDialog(
+            banner = currentBanner,
+            onDismiss = { viewModel.dismissUpdateCard() },
+            onUpdateClick = {
+                openWebsite(currentBanner.updateUrl)
+            }
+        )
+    }
+
+    // More / Account Sheet
     if (showMoreSheet) {
         ModalBottomSheet(
             onDismissRequest = { showMoreSheet = false },
@@ -828,6 +905,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp)
                     .testTag("more_bottom_sheet")
@@ -842,8 +920,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.amusic_logo),
-                            contentDescription = "Amusic Logo",
+                            painter = painterResource(id = R.drawable.arythm_logo),
+                            contentDescription = "Arythm Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(48.dp)
@@ -852,7 +930,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         Spacer(modifier = Modifier.width(14.dp))
                         Column {
                             Text(
-                                text = "Amusic",
+                                text = "Arythm",
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
@@ -888,7 +966,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                 )
                 MoreSheetItem(
                     icon = Icons.Filled.AutoAwesome,
-                    title = "2026 Replay · Amusic Wrapped",
+                    title = "2026 Replay · Arythm Wrapped",
                     subtitle = "Your top artists, songs & minutes",
                     onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.Wrapped) }
                 )
@@ -899,13 +977,45 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                     onClick = { showMoreSheet = false; showEqualizerDialog = true }
                 )
                 MoreSheetItem(
+                    icon = Icons.Filled.AutoAwesome,
+                    title = "Home Flash Card Songs",
+                    subtitle = "Choose your own songs on the Home carousel",
+                    onClick = { showMoreSheet = false; showCustomizeCardsSheet = true }
+                )
+                MoreSheetItem(
+                    icon = Icons.Filled.Language,
+                    title = "Official Arythm Website",
+                    subtitle = "arythm-ar.vercel.app",
+                    onClick = { showMoreSheet = false; openWebsite() }
+                )
+                MoreSheetItem(
                     icon = Icons.Filled.Settings,
                     title = "Settings & Theme",
-                    subtitle = "Appearance, streaming source & About Ayush Raj",
+                    subtitle = "Appearance, streaming source & Admin Panel",
                     onClick = { showMoreSheet = false; navController.navigate(AmusicRoute.Settings) }
                 )
             }
         }
+    }
+
+    // Custom Home Flash Cards Song Picker Sheet
+    if (showCustomizeCardsSheet) {
+        CustomizeFlashCardsSheet(
+            customCardTracks = customFlashCardTracks,
+            trendingSongs = trendingSongs,
+            favorites = favorites,
+            recentHistory = recentHistory,
+            localTracks = localTracks,
+            searchQuery = searchQuery,
+            searchFeed = searchFeed,
+            onSearchQueryChange = viewModel::onSearchQueryChanged,
+            onSubmitSearch = viewModel::submitSearch,
+            onAddTrack = viewModel::addTrackToFlashCards,
+            onRemoveTrack = viewModel::removeTrackFromFlashCards,
+            onMoveTrack = viewModel::moveFlashCardTrack,
+            onClearCustom = viewModel::clearCustomFlashCards,
+            onDismiss = { showCustomizeCardsSheet = false }
+        )
     }
 
     // Track Options Sheet
@@ -914,9 +1024,11 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             isFavorite = selectedTrack.id in favoriteIds,
             isDownloaded = selectedTrack.id in downloadedIds
         )
+        val isPinned = customFlashCardTracks.any { it.id == syncedTrack.id }
         TrackOptionsSheet(
             track = syncedTrack,
             isDownloading = syncedTrack.id in downloadingIds,
+            isPinnedToFlashCards = isPinned,
             onDismiss = { optionsTrack = null },
             onStartRadio = {
                 ensureNotificationPermission()
@@ -926,6 +1038,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             onAddToQueue = { viewModel.addToQueue(syncedTrack) },
             onToggleFavorite = { viewModel.toggleFavorite(syncedTrack) },
             onAddToPlaylist = { trackForPlaylist = syncedTrack },
+            onToggleFlashCard = {
+                if (isPinned) {
+                    viewModel.removeTrackFromFlashCards(syncedTrack.id)
+                } else {
+                    viewModel.addTrackToFlashCards(syncedTrack)
+                }
+            },
             onShare = { shareTrack(syncedTrack) },
             onViewArtist = {
                 isPlayerExpanded = false
@@ -1364,3 +1483,167 @@ private fun DetailLine(label: String, value: String) {
         )
     }
 }
+
+@Composable
+private fun LaunchUpdateCardDialog(
+    banner: ActiveUpdateBanner,
+    onDismiss: () -> Unit,
+    onUpdateClick: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            dismissOnBackPress = true,
+            dismissOnClickOutside = false
+        )
+    ) {
+        BackHandler(onBack = onDismiss)
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 10.dp,
+            shadowElevation = 16.dp,
+            modifier = Modifier
+                .padding(20.dp)
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .testTag("launch_update_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.horizontalGradient(
+                                listOf(
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
+                                    MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)
+                                )
+                            )
+                        )
+                        .padding(start = 20.dp, top = 16.dp, bottom = 20.dp, end = 12.dp)
+                ) {
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_card_close_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close update popup",
+                            tint = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(end = 44.dp, top = 4.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.arythm_logo),
+                            contentDescription = "Arythm Update Logo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                        )
+                        Spacer(modifier = Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary
+                            ) {
+                                Text(
+                                    text = "New Version · v${banner.versionName}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = banner.title,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = banner.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = banner.updateUrl,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Button(
+                        onClick = onUpdateClick,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("update_card_update_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.SystemUpdate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Update")
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

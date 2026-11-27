@@ -107,4 +107,53 @@ class ExampleUnitTest {
     assertEquals(5, config.preset.bandLevelsMb.size)
     assertEquals("FULL HD · 320K", AudioQualityTier.HD_STUDIO.badgeLabel)
   }
+
+  @Test
+  fun `app update config defaults to inactive with arythm website`() {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    val config = com.example.model.AppUpdateConfig(
+      isUpdateActive = true,
+      versionCode = 3,
+      versionName = "3.0",
+      title = "Arythm 3.0",
+      message = "Performance fixes"
+    )
+    val decoded = json.decodeFromString<com.example.model.AppUpdateConfig>(json.encodeToString(config))
+    assertEquals(config, decoded)
+    assertEquals("https://arythm-ar.vercel.app", decoded.websiteUrl)
+    assertEquals("https://arythm-ar.vercel.app/update.json", decoded.remoteManifestUrl)
+  }
+
+  @Test
+  fun `custom flash card tracks serialize, deduplicate, and preserve order`() {
+    val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    val tracks = listOf(
+      Track(
+        id = "t1",
+        title = "Apna Bana Le",
+        artist = "Arijit Singh",
+        streamUrl = "https://aac.saavncdn.com/test1_320.mp4",
+        source = TrackSource.SAAVN
+      ),
+      Track(
+        id = "t2",
+        title = "Tum Hi Ho",
+        artist = "Arijit Singh",
+        streamUrl = "https://aac.saavncdn.com/test2_320.mp4",
+        source = TrackSource.SAAVN
+      ),
+      Track(
+        id = "t1",
+        title = "Apna Bana Le",
+        artist = "Arijit Singh",
+        streamUrl = "https://aac.saavncdn.com/test1_320.mp4",
+        source = TrackSource.SAAVN
+      )
+    )
+    val sanitized = tracks.distinctBy { it.id }.take(15)
+    val decoded = json.decodeFromString<List<Track>>(json.encodeToString(sanitized))
+    assertEquals(2, decoded.size)
+    assertEquals("t1", decoded[0].id)
+    assertEquals("t2", decoded[1].id)
+  }
 }

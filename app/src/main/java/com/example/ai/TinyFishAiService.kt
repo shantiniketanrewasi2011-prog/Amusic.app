@@ -431,7 +431,7 @@ class TinyFishAiService {
                 MoodProfile(
                     moodTitle = "Personalized Desi Flow",
                     summary = "Blended from your listening taste${if (recentHint != null) " ($recentHint)" else ""} and current time of day.",
-                    playlistTitle = "Amusic Mix · $seed & Friends",
+                    playlistTitle = "Arythm Mix · $seed & Friends",
                     searchSeed = "$seed trending bollywood hindi hits",
                     fallbackQueries = (extraQueries + listOf(
                         "Kesariya Arijit Singh",

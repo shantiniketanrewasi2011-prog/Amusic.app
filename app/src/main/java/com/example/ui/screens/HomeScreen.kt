@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HighQuality
@@ -51,6 +52,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,11 +67,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.model.AlbumCollection
 import com.example.model.CuratedBollywoodPlaylist
 import com.example.model.Track
+import com.example.ui.components.AlbumCardHorizontal
+import com.example.ui.components.AlbumDetailSheet
+import com.example.ui.components.ArtworkImage
 import com.example.ui.components.AutoMovingMusicFlashDeck
 import com.example.ui.components.CuratedPlaylistCard
-import com.example.ui.components.InteractiveSwipeFlashDeck
 import com.example.ui.components.TrackCardHorizontal
 import com.example.ui.components.TrackListItem
 import com.example.ui.theme.SyneFontFamily
@@ -84,12 +89,17 @@ fun HomeScreen(
     trendingSongs: List<Track>,
     curatedPlaylists: List<CuratedBollywoodPlaylist>,
     recentHistory: List<Track>,
+    personalizedSongs: List<Track> = emptyList(),
+    personalizedAlbums: List<AlbumCollection> = emptyList(),
+    personalizedSubtitle: String = "Personalized picks for you",
+    customFlashCardTracks: List<Track> = emptyList(),
     currentTrackId: String?,
     isPlaying: Boolean,
     downloadingIds: Set<String>,
     onSelectMood: (String) -> Unit,
     onRetry: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
     onOpenCuratedPlaylist: (CuratedBollywoodPlaylist) -> Unit,
@@ -99,23 +109,38 @@ fun HomeScreen(
     onOpenListenTogether: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenHdSoundStudio: () -> Unit = {},
+    onOpenCustomizeCards: () -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showReplayBanner by rememberSaveable { mutableStateOf(true) }
     var expandAllTrending by rememberSaveable { mutableStateOf(false) }
+    var selectedAlbum by remember { mutableStateOf<AlbumCollection?>(null) }
 
     val moodTracks = (moodFeed as? FeedUiState.Success)?.tracks.orEmpty()
-    val heroTracks = (trendingSongs.take(5) + newReleases.take(5) + moodTracks.take(5))
-        .distinctBy { it.id }
-        .take(8)
-    val throwbackPlaylists = curatedPlaylists.filter { it.category == "THROWBACK" }
-    val hindiHitPlaylists = curatedPlaylists.filter { it.category == "HINDI_HITS" }
+    val displayCardTracks = remember(customFlashCardTracks, trendingSongs, newReleases, moodTracks) {
+        if (customFlashCardTracks.isNotEmpty()) {
+            customFlashCardTracks
+        } else {
+            (trendingSongs.take(5) + newReleases.take(5) + moodTracks.take(4))
+                .distinctBy { it.id }
+                .take(10)
+        }
+    }
+    val quickPicks = remember(recentHistory, trendingSongs, newReleases) {
+        (recentHistory + trendingSongs + newReleases)
+            .distinctBy { it.id }
+            .take(6)
+    }
+    val throwbackPlaylists = remember(curatedPlaylists) {
+        curatedPlaylists.filter { it.category == "THROWBACK" }
+    }
+    val hindiHitPlaylists = remember(curatedPlaylists) {
+        curatedPlaylists.filter { it.category == "HINDI_HITS" }
+    }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
-        val heroCardWidth = if (isWide) (maxWidth * 0.72f).coerceAtMost(640.dp) else 310.dp
-        val heroCardHeight = if (isWide) 248.dp else 188.dp
 
         LazyColumn(
             modifier = Modifier
@@ -123,22 +148,27 @@ fun HomeScreen(
                 .testTag("home_screen"),
             contentPadding = PaddingValues(bottom = 188.dp)
         ) {
-            // Top Bar matching Echo Music Tablet & Mobile Screenshot 2
-            item {
+            // Top Bar — clean responsive actions (never clips on narrow portrait screens)
+            item(key = "home_top_bar", contentType = "top_bar") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
+                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    ) {
                         Image(
-                            painter = painterResource(id = R.drawable.amusic_logo),
-                            contentDescription = "Amusic Logo",
+                            painter = painterResource(id = R.drawable.arythm_logo),
+                            contentDescription = "Arythm Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .border(
                                     1.dp,
@@ -149,17 +179,21 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = "Amusic",
-                                style = MaterialTheme.typography.headlineLarge.copy(
+                                text = "Arythm",
+                                style = MaterialTheme.typography.headlineSmall.copy(
                                     fontFamily = SyneFontFamily,
                                     fontWeight = FontWeight.ExtraBold
                                 ),
-                                color = MaterialTheme.colorScheme.onBackground
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "by Ayush Raj",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -188,33 +222,35 @@ fun HomeScreen(
                                 contentDescription = "History"
                             )
                         }
-                        IconButton(
-                            onClick = onOpenWrapped,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("open_wrapped_chip")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.AutoAwesome,
-                                contentDescription = "Amusic Wrapped"
-                            )
-                        }
-                        IconButton(
-                            onClick = onOpenListenTogether,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("home_listen_together_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Group,
-                                contentDescription = "Listen Together"
-                            )
+                        if (isWide) {
+                            IconButton(
+                                onClick = onOpenWrapped,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("open_wrapped_chip")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = "Arythm Wrapped"
+                                )
+                            }
+                            IconButton(
+                                onClick = onOpenListenTogether,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("home_listen_together_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Group,
+                                    contentDescription = "Listen Together"
+                                )
+                            }
                         }
                         Surface(
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainerHigh,
                             modifier = Modifier
-                                .padding(end = 6.dp)
+                                .padding(start = 2.dp, end = 4.dp)
                                 .clip(CircleShape)
                         ) {
                             IconButton(
@@ -234,13 +270,13 @@ fun HomeScreen(
                 }
             }
 
-            // Mood Filter Chips Row
-            item {
+            // Mood Filter Chips Row + Quick Portrait Shortcuts
+            item(key = "home_mood_chips", contentType = "mood_chips") {
                 LazyRow(
                     contentPadding = PaddingValues(horizontal = 16.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    items(moodChips) { mood ->
+                    items(moodChips, key = { it }) { mood ->
                         val selected = mood == selectedMood
                         FilterChip(
                             selected = selected,
@@ -257,7 +293,123 @@ fun HomeScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item(key = "shortcut_cards") {
+                        AssistChip(
+                            onClick = onOpenCustomizeCards,
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (customFlashCardTracks.isNotEmpty()) {
+                                        "Your Cards (${customFlashCardTracks.size})"
+                                    } else {
+                                        "Set Card Songs"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+                                )
+                            },
+                            modifier = Modifier.testTag("home_shortcut_custom_cards")
+                        )
+                    }
+                    if (!isWide) {
+                        item(key = "shortcut_listen_together") {
+                            AssistChip(
+                                onClick = onOpenListenTogether,
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Group, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("Listen Together", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("home_listen_together_btn")
+                            )
+                        }
+                        item(key = "shortcut_wrapped") {
+                            AssistChip(
+                                onClick = onOpenWrapped,
+                                leadingIcon = {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text("2026 Replay", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.testTag("open_wrapped_chip")
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            // Spotify-style 2-Column Quick Picks Grid
+            if (quickPicks.size >= 2) {
+                item {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .testTag("spotify_quick_picks_grid"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        quickPicks.chunked(2).forEach { rowTracks ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                rowTracks.forEach { track ->
+                                    val isCurrent = track.id == currentTrackId
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isCurrent) {
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(56.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { onPlayTrack(track, quickPicks) }
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            ArtworkImage(
+                                                artworkUrl = track.artworkUrl,
+                                                contentDescription = track.title,
+                                                modifier = Modifier.size(56.dp),
+                                                cornerRadius = 0.dp,
+                                                maxSizePx = 192
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = track.title,
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontWeight = FontWeight.SemiBold
+                                                ),
+                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                if (rowTracks.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
             }
 
             // 2026 REPLAY Banner
@@ -323,35 +475,20 @@ fun HomeScreen(
                 }
             }
 
-            // Auto-Moving 3D Coverflow Music Flash Cards Carousel
-            if (heroTracks.isNotEmpty()) {
-                item {
+            // Single lag-free auto-moving flash card deck (users can pick their own songs anytime)
+            if (displayCardTracks.isNotEmpty()) {
+                item(key = "home_flash_deck", contentType = "flash_deck") {
                     AutoMovingMusicFlashDeck(
-                        tracks = heroTracks,
+                        tracks = displayCardTracks,
+                        isCustomSelection = customFlashCardTracks.isNotEmpty(),
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         isWide = isWide,
                         onPlayTrack = onPlayTrack,
-                        onToggleFavorite = onToggleFavorite
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenCustomizeCards = onOpenCustomizeCards
                     )
-                    Spacer(modifier = Modifier.height(18.dp))
-                }
-            }
-
-            // Interactive 3D Stacked Moving Flash Card Deck
-            val flashDeckTracks = (moodTracks + trendingSongs + newReleases)
-                .distinctBy { it.id }
-                .take(12)
-            if (flashDeckTracks.isNotEmpty()) {
-                item {
-                    InteractiveSwipeFlashDeck(
-                        tracks = flashDeckTracks,
-                        currentTrackId = currentTrackId,
-                        isPlaying = isPlaying,
-                        onPlayTrack = onPlayTrack,
-                        onToggleFavorite = onToggleFavorite
-                    )
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
 
@@ -492,7 +629,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.testTag("trending_songs_row")
                         ) {
-                            items(trendingSongs, key = { "tr_${it.id}" }) { track ->
+                            items(trendingSongs, key = { "tr_${it.id}" }, contentType = { "track_card" }) { track ->
                                 TrackCardHorizontal(
                                     track = track,
                                     isCurrentTrack = track.id == currentTrackId,
@@ -500,12 +637,12 @@ fun HomeScreen(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(18.dp))
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 }
 
                 if (expandAllTrending) {
-                    items(trendingSongs, key = { "tr_full_${it.id}" }) { track ->
+                    items(trendingSongs, key = { "tr_full_${it.id}" }, contentType = { "track_row" }) { track ->
                         Box(modifier = Modifier.padding(horizontal = 8.dp)) {
                             TrackListItem(
                                 track = track,
@@ -514,11 +651,12 @@ fun HomeScreen(
                                 isDownloading = track.id in downloadingIds,
                                 onClick = { onPlayTrack(track, trendingSongs) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
                     }
-                    item { Spacer(modifier = Modifier.height(18.dp)) }
+                    item { Spacer(modifier = Modifier.height(16.dp)) }
                 }
             }
 
@@ -620,7 +758,7 @@ fun HomeScreen(
             item {
                 EchoSectionHeader(
                     title = if (selectedMood == "All") "BOLLYWOOD & TRENDING SONGS" else "${selectedMood.uppercase()} MIX",
-                    subtitle = "Tap any song to stream full-length or watch YouTube video",
+                    subtitle = "Tap any song to stream HD audio or switch to video",
                     onClickArrow = null
                 )
             }
@@ -659,7 +797,7 @@ fun HomeScreen(
                 }
 
                 is FeedUiState.Success -> {
-                    items(moodFeed.tracks, key = { "feed_${it.id}" }) { track ->
+                    items(moodFeed.tracks, key = { "feed_${it.id}" }, contentType = { "track_row" }) { track ->
                         Box(modifier = Modifier.padding(horizontal = 8.dp)) {
                             TrackListItem(
                                 track = track,
@@ -668,12 +806,78 @@ fun HomeScreen(
                                 isDownloading = track.id in downloadingIds,
                                 onClick = { onPlayTrack(track, moodFeed.tracks) },
                                 onFavoriteClick = { onToggleFavorite(track) },
+                                onAddToQueue = { onAddToQueue(track) },
                                 onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
                     }
                 }
             }
+
+            // Spotify-style Albums For You Carousel (personalized per device)
+            if (personalizedAlbums.isNotEmpty()) {
+                item(key = "home_albums_section", contentType = "album_section") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    EchoSectionHeader(
+                        title = "ALBUMS FOR YOU",
+                        subtitle = "Albums curated from what this device listens to",
+                        onClickArrow = null
+                    )
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("home_albums_row")
+                    ) {
+                        items(personalizedAlbums, key = { "alb_${it.id}" }, contentType = { "album_card" }) { album ->
+                            AlbumCardHorizontal(
+                                album = album,
+                                onClick = { selectedAlbum = album }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Spotify-style Suggested Songs For You (personalized per device listening taste)
+            if (personalizedSongs.isNotEmpty()) {
+                item(key = "home_suggested_header", contentType = "section_header") {
+                    Spacer(modifier = Modifier.height(16.dp))
+                    EchoSectionHeader(
+                        title = "SUGGESTED FOR YOU",
+                        subtitle = personalizedSubtitle,
+                        onClickArrow = { personalizedSongs.firstOrNull()?.let { onPlayTrack(it, personalizedSongs) } }
+                    )
+                }
+                items(personalizedSongs, key = { "sug_${it.id}" }, contentType = { "track_row" }) { track ->
+                    Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+                        TrackListItem(
+                            track = track,
+                            isCurrentTrack = track.id == currentTrackId,
+                            isPlaying = isPlaying,
+                            isDownloading = track.id in downloadingIds,
+                            onClick = { onPlayTrack(track, personalizedSongs) },
+                            onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onMoreClick = { onOpenTrackOptions(track) }
+                        )
+                    }
+                }
+            }
+        }
+
+        selectedAlbum?.let { album ->
+            AlbumDetailSheet(
+                album = album,
+                currentTrackId = currentTrackId,
+                isPlaying = isPlaying,
+                downloadingIds = downloadingIds,
+                onDismiss = { selectedAlbum = null },
+                onPlayTrack = { track, queue -> onPlayTrack(track, queue) },
+                onShufflePlay = onShufflePlay,
+                onToggleFavorite = onToggleFavorite,
+                onAddToQueue = onAddToQueue,
+                onOpenTrackOptions = onOpenTrackOptions
+            )
         }
     }
 }

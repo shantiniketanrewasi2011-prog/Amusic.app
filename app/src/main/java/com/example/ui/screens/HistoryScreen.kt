@@ -55,6 +55,7 @@ fun HistoryScreen(
     onOpenSearch: () -> Unit,
     onShufflePlay: (List<Track>) -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit
 ) {
@@ -178,6 +179,7 @@ fun HistoryScreen(
                             isDownloading = track.id in downloadingIds,
                             onClick = { onPlayTrack(track, displayed) },
                             onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
                             onMoreClick = { onOpenTrackOptions(track) }
                         )
                     }

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -32,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -50,13 +52,20 @@ fun CuratedPlaylistDetailScreen(
     isPlaying: Boolean,
     downloadingIds: Set<String>,
     onBack: () -> Unit,
+    onEnsureLoaded: () -> Unit = {},
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit,
     onSaveToLibrary: () -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit
 ) {
     BackHandler { onBack() }
+    LaunchedEffect(playlist.id) {
+        if (playlist.tracks.isEmpty()) {
+            onEnsureLoaded()
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -138,17 +147,39 @@ fun CuratedPlaylistDetailScreen(
                 }
             }
 
-            items(playlist.tracks, key = { "cur_${playlist.id}_${it.id}" }) { track ->
-                Box(modifier = Modifier.padding(horizontal = 8.dp)) {
-                    TrackListItem(
-                        track = track,
-                        isCurrentTrack = track.id == currentTrackId,
-                        isPlaying = isPlaying,
-                        isDownloading = track.id in downloadingIds,
-                        onClick = { onPlayTrack(track, playlist.tracks) },
-                        onFavoriteClick = { onToggleFavorite(track) },
-                        onMoreClick = { onOpenTrackOptions(track) }
-                    )
+            if (playlist.tracks.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            CircularProgressIndicator()
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = "Loading ${playlist.title}…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            } else {
+                items(playlist.tracks, key = { "cur_${playlist.id}_${it.id}" }) { track ->
+                    Box(modifier = Modifier.padding(horizontal = 8.dp)) {
+                        TrackListItem(
+                            track = track,
+                            isCurrentTrack = track.id == currentTrackId,
+                            isPlaying = isPlaying,
+                            isDownloading = track.id in downloadingIds,
+                            onClick = { onPlayTrack(track, playlist.tracks) },
+                            onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onMoreClick = { onOpenTrackOptions(track) }
+                        )
+                    }
                 }
             }
         }

@@ -1,8 +1,9 @@
 <resources>
-    <string name="app_name">Amusic</string>
+    <string name="app_name">Arythm</string>
     <string name="developer_name">Ayush Raj</string>
     <string name="developer_role">Creator &amp; Lead Android Developer</string>
     <string name="developer_tagline">Built with Material You, Media3 ExoPlayer &amp; Jetpack Compose</string>
+    <string name="official_website_url">https://arythm-ar.vercel.app</string>
     <string name="nav_home">Home</string>
     <string name="nav_search">Search</string>
     <string name="nav_library">Library</string>
@@ -23,4 +24,8 @@
     <string name="search_hint">Search songs, artists, moods…</string>
     <string name="empty_library_tip">Import local audio files or save tracks from Home &amp; Search to build your library.</string>
     <string name="empty_lyrics_tip">No synced lyrics found for this track yet.</string>
+    <string name="update_card_default_title">New Arythm Update Available</string>
+    <string name="action_update_now">Update</string>
+    <string name="action_later">Later</string>
+    <string name="admin_panel_title">Admin Panel</string>
 </resources>

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -48,10 +49,13 @@ fun PlaylistDetailScreen(
     downloadingIds: Set<String>,
     onBack: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
+    onAddToQueue: (Track) -> Unit = {},
     onShufflePlay: (List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit
 ) {
+    BackHandler { onBack() }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -152,6 +156,7 @@ fun PlaylistDetailScreen(
                             isDownloading = track.id in downloadingIds,
                             onClick = { onPlayTrack(track, tracks) },
                             onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
                             onMoreClick = { onOpenTrackOptions(track) }
                         )
                     }

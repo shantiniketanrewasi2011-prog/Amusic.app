@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,14 +49,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.LyricLine
 import com.example.ui.components.formatDurationMs
 import com.example.ui.viewmodel.LyricsTranslationUiState
 import com.example.ui.viewmodel.LyricsUiState
+import kotlin.math.abs
 
 private val translationLanguages = listOf("English", "Hindi", "Punjabi", "Spanish", "Urdu")
 
@@ -64,6 +68,7 @@ fun LyricsPanel(
     lyricsState: LyricsUiState,
     translationState: LyricsTranslationUiState,
     positionMs: Long,
+    durationMs: Long = 0L,
     onSeekTo: (Long) -> Unit,
     onRetryLyrics: () -> Unit,
     onTranslateLyrics: (String) -> Unit,
@@ -306,6 +311,7 @@ fun LyricsPanel(
                                 showPlain = showPlain,
                                 onTogglePlain = { showPlain = !showPlain },
                                 positionMs = positionMs,
+                                durationMs = durationMs,
                                 onSeekTo = onSeekTo,
                                 onShareLyricLine = onShareLyricLine
                             )
@@ -318,6 +324,7 @@ fun LyricsPanel(
                                 showPlain = showPlain,
                                 onTogglePlain = { showPlain = !showPlain },
                                 positionMs = positionMs,
+                                durationMs = durationMs,
                                 onSeekTo = onSeekTo,
                                 onShareLyricLine = onShareLyricLine
                             )
@@ -392,15 +399,43 @@ private fun TranslatedLyricsBody(
 
 @Composable
 private fun OriginalLyricsBody(
-    synced: List<com.example.model.LyricLine>,
+    synced: List<LyricLine>,
     plain: String?,
     showPlain: Boolean,
     onTogglePlain: () -> Unit,
     positionMs: Long,
+    durationMs: Long,
     onSeekTo: (Long) -> Unit,
     onShareLyricLine: ((String) -> Unit)?
 ) {
-    if (synced.isNotEmpty() && !plain.isNullOrBlank()) {
+    // When only plain lyrics are available, build evenly paced line timestamps so lyrics move with the song
+    val effectiveSynced = remember(synced, plain, durationMs) {
+        if (synced.isNotEmpty()) {
+            synced
+        } else if (!plain.isNullOrBlank()) {
+            val lines = plain.lines().map { it.trim() }.filter { it.isNotBlank() }
+            if (lines.isEmpty()) emptyList()
+            else {
+                val safeDuration = durationMs.coerceAtLeast(lines.size * 3_500L)
+                val introMs = (safeDuration * 0.04f).toLong().coerceAtMost(4_000L)
+                val outroMarginMs = (safeDuration * 0.05f).toLong().coerceAtMost(5_000L)
+                val span = (safeDuration - introMs - outroMarginMs).coerceAtLeast(lines.size * 1_500L)
+                val step = span / lines.size.coerceAtLeast(1)
+                lines.mapIndexed { idx, lineText ->
+                    LyricLine(
+                        timestampMs = introMs + idx * step,
+                        text = lineText
+                    )
+                }
+            }
+        } else {
+            emptyList()
+        }
+    }
+
+    val isEstimatedSync = synced.isEmpty() && effectiveSynced.isNotEmpty()
+
+    if (effectiveSynced.isNotEmpty()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -415,7 +450,11 @@ private fun OriginalLyricsBody(
                     .clickable(onClick = onTogglePlain)
             ) {
                 Text(
-                    text = if (showPlain) "Showing Plain · Switch to Synced" else "Synced via LRCLIB · Tap line to seek",
+                    text = when {
+                        showPlain -> "Full Text · Tap for Live Sync"
+                        isEstimatedSync -> "Auto Live Sync · Tap line to seek"
+                        else -> "Live Sync · Tap line to seek"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -424,70 +463,85 @@ private fun OriginalLyricsBody(
         }
     }
 
-    if (!showPlain && synced.isNotEmpty()) {
-        val activeIndex = remember(positionMs, synced) {
-            synced.indexOfLast { it.timestampMs <= positionMs + 250L }
+    if (!showPlain && effectiveSynced.isNotEmpty()) {
+        val activeIndex = remember(positionMs, effectiveSynced) {
+            effectiveSynced.indexOfLast { it.timestampMs <= positionMs + 250L }.coerceAtLeast(0)
         }
         val listState = rememberLazyListState()
 
         LaunchedEffect(activeIndex) {
-            if (activeIndex >= 0) {
-                listState.animateScrollToItem(
-                    index = (activeIndex - 2).coerceAtLeast(0)
-                )
-            }
+            listState.animateScrollToItem(
+                index = (activeIndex - 1).coerceAtLeast(0)
+            )
         }
 
-        LazyColumn(
-            state = listState,
-            contentPadding = PaddingValues(vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.65f),
             modifier = Modifier.fillMaxSize()
         ) {
-            itemsIndexed(synced) { idx, line ->
-                val isActive = idx == activeIndex
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSeekTo(line.timestampMs) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = line.text,
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = if (isActive) 21.sp else 17.sp,
-                            fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
-                            lineHeight = 28.sp
-                        ),
-                        color = if (isActive) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                    if (isActive) {
-                        Spacer(modifier = Modifier.width(8.dp))
+            LazyColumn(
+                state = listState,
+                contentPadding = PaddingValues(vertical = 36.dp, horizontal = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                itemsIndexed(effectiveSynced) { idx, line ->
+                    val isActive = idx == activeIndex
+                    val distance = abs(idx - activeIndex)
+                    val lineAlpha = when {
+                        isActive -> 1f
+                        distance == 1 -> 0.56f
+                        distance == 2 -> 0.30f
+                        else -> 0.14f
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (isActive) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                else Color.Transparent
+                            )
+                            .clickable { onSeekTo(line.timestampMs) }
+                            .padding(horizontal = 14.dp, vertical = if (isActive) 12.dp else 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = formatDurationMs(line.timestampMs),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary
+                            text = line.text,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = if (isActive) 21.sp else 16.sp,
+                                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.Medium,
+                                lineHeight = if (isActive) 29.sp else 24.sp
+                            ),
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = lineAlpha)
+                            },
+                            modifier = Modifier.weight(1f)
                         )
-                        if (onShareLyricLine != null && line.text.isNotBlank()) {
-                            IconButton(
-                                onClick = { onShareLyricLine(line.text) },
-                                modifier = Modifier
-                                    .minimumInteractiveComponentSize()
-                                    .testTag("lyrics_share_line_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = "Share lyric quote",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        if (isActive) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = formatDurationMs(line.timestampMs),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (onShareLyricLine != null && line.text.isNotBlank()) {
+                                IconButton(
+                                    onClick = { onShareLyricLine(line.text) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("lyrics_share_line_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = "Share lyric quote",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }

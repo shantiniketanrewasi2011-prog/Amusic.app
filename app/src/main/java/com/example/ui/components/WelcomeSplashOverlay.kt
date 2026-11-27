@@ -15,12 +15,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +67,7 @@ fun WelcomeSplashOverlay(
 
     LaunchedEffect(Unit) {
         entered = true
-        delay(2200L)
+        delay(1900L)
         onFinished()
     }
 
@@ -72,7 +78,7 @@ fun WelcomeSplashOverlay(
     )
     val contentAlpha by animateFloatAsState(
         targetValue = if (entered) 1f else 0f,
-        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
         label = "splash_alpha"
     )
 
@@ -87,7 +93,7 @@ fun WelcomeSplashOverlay(
         label = "glow_pulse"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(
@@ -99,6 +105,7 @@ fun WelcomeSplashOverlay(
                     )
                 )
             )
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -108,10 +115,12 @@ fun WelcomeSplashOverlay(
             .testTag("welcome_splash_overlay"),
         contentAlignment = Alignment.Center
     ) {
-        // Ambient Neon Aura behind the Amusic Logo
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 500.dp
+
+        // Ambient Neon Aura behind the Arythm Logo
         Box(
             modifier = Modifier
-                .size(260.dp)
+                .size(if (isLandscape) 210.dp else 260.dp)
                 .scale(glowPulse)
                 .clip(CircleShape)
                 .background(
@@ -125,103 +134,134 @@ fun WelcomeSplashOverlay(
                 )
         )
 
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .alpha(contentAlpha)
-                .scale(logoScale)
-        ) {
-            Box(
+        if (isLandscape) {
+            Row(
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
-                    .size(164.dp)
-                    .clip(RoundedCornerShape(36.dp))
-                    .border(
-                        width = 2.dp,
-                        brush = Brush.linearGradient(
-                            listOf(Color(0xFFE879F9), Color(0xFF22D3EE))
-                        ),
-                        shape = RoundedCornerShape(36.dp)
-                    )
+                    .alpha(contentAlpha)
+                    .scale(logoScale)
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.amusic_logo),
-                    contentDescription = "Amusic App Logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                SplashLogoBadge(size = 136.dp)
+                Spacer(modifier = Modifier.width(28.dp))
+                Column(horizontalAlignment = Alignment.Start) {
+                    SplashTextAndTagline(alignment = TextAlign.Start, horizontalAlign = Alignment.Start, compact = true)
+                }
             }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Text(
-                text = "WELCOME TO",
-                style = TextStyle(
-                    fontFamily = OutfitFontFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
-                    letterSpacing = 6.sp
-                ),
-                color = Color(0xFF93E5FA),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "Amusic",
-                style = TextStyle(
-                    fontFamily = SyneFontFamily,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 46.sp,
-                    letterSpacing = (-0.5).sp,
-                    brush = Brush.horizontalGradient(
-                        colors = listOf(
-                            Color(0xFFF0ABFC),
-                            Color.White,
-                            Color(0xFF38BDF8)
-                        )
-                    )
-                ),
-                textAlign = TextAlign.Center,
-                modifier = Modifier.testTag("welcome_amusic_title")
-            )
-
-            Spacer(modifier = Modifier.height(6.dp))
-
-            Text(
-                text = "LISTEN  •  ENJOY  •  FEEL",
-                style = TextStyle(
-                    fontFamily = OutfitFontFamily,
-                    fontWeight = FontWeight.Medium,
-                    fontSize = 12.sp,
-                    letterSpacing = 3.sp
-                ),
-                color = Color.White.copy(alpha = 0.72f),
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
-
-            EqualizerBars(
-                isPlaying = true,
-                color = Color(0xFF38BDF8),
-                modifier = Modifier.size(width = 48.dp, height = 22.dp)
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Surface(
-                shape = CircleShape,
-                color = Color.White.copy(alpha = 0.08f)
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier
+                    .alpha(contentAlpha)
+                    .scale(logoScale)
             ) {
-                Text(
-                    text = "FULL HD STUDIO · BY AYUSH RAJ",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Color(0xFFE9D5FF),
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                )
+                SplashLogoBadge(size = 164.dp)
+                Spacer(modifier = Modifier.height(26.dp))
+                SplashTextAndTagline(alignment = TextAlign.Center, horizontalAlign = Alignment.CenterHorizontally, compact = false)
             }
+        }
+    }
+}
+
+@Composable
+private fun SplashLogoBadge(size: androidx.compose.ui.unit.Dp) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(36.dp))
+            .background(Color(0xFF05030E))
+            .border(
+                width = 2.dp,
+                brush = Brush.linearGradient(
+                    listOf(Color(0xFFE879F9), Color(0xFF22D3EE))
+                ),
+                shape = RoundedCornerShape(36.dp)
+            )
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.arythm_logo),
+            contentDescription = "Arythm App Logo",
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+@Composable
+private fun SplashTextAndTagline(
+    alignment: TextAlign,
+    horizontalAlign: Alignment.Horizontal,
+    compact: Boolean
+) {
+    Column(horizontalAlignment = horizontalAlign) {
+        Text(
+            text = "WELCOME TO",
+            style = TextStyle(
+                fontFamily = OutfitFontFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = if (compact) 12.sp else 14.sp,
+                letterSpacing = 6.sp
+            ),
+            color = Color(0xFF93E5FA),
+            textAlign = alignment
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "Arythm",
+            style = TextStyle(
+                fontFamily = SyneFontFamily,
+                fontWeight = FontWeight.ExtraBold,
+                fontSize = if (compact) 38.sp else 46.sp,
+                letterSpacing = (-0.5).sp,
+                brush = Brush.horizontalGradient(
+                    colors = listOf(
+                        Color(0xFFF0ABFC),
+                        Color.White,
+                        Color(0xFF38BDF8)
+                    )
+                )
+            ),
+            textAlign = alignment,
+            modifier = Modifier.testTag("welcome_arythm_title")
+        )
+
+        Spacer(modifier = Modifier.height(6.dp))
+
+        Text(
+            text = "PLAY  •  DISCOVER  •  ENJOY",
+            style = TextStyle(
+                fontFamily = OutfitFontFamily,
+                fontWeight = FontWeight.Medium,
+                fontSize = if (compact) 11.sp else 12.sp,
+                letterSpacing = 3.sp
+            ),
+            color = Color.White.copy(alpha = 0.72f),
+            textAlign = alignment
+        )
+
+        Spacer(modifier = Modifier.height(if (compact) 14.dp else 22.dp))
+
+        EqualizerBars(
+            isPlaying = true,
+            color = Color(0xFF38BDF8),
+            modifier = Modifier.size(width = 48.dp, height = 22.dp)
+        )
+
+        Spacer(modifier = Modifier.height(if (compact) 12.dp else 20.dp))
+
+        Surface(
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.08f)
+        ) {
+            Text(
+                text = "FULL HD STUDIO · BY AYUSH RAJ",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFE9D5FF),
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+            )
         }
     }
 }

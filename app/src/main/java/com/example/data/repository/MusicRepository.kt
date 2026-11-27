@@ -18,6 +18,7 @@ import com.example.data.remote.JioSaavnHelper
 import com.example.data.remote.LrcParser
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.YouTubeLookupHelper
+import com.example.model.AlbumCollection
 import com.example.model.CatalogProvider
 import com.example.model.CuratedBollywoodPlaylist
 import com.example.model.LyricsResult
@@ -32,6 +33,8 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import java.io.File
@@ -51,6 +54,7 @@ class MusicRepository(
     }
 
     private val youtubeIdCache = mutableMapOf<String, String>()
+    private val youtubeCandidatesCache = mutableMapOf<String, List<String>>()
 
     val favoriteIdsFlow: Flow<Set<String>> = dao.observeFavoriteIds().map { it.toSet() }
 
@@ -127,7 +131,7 @@ class MusicRepository(
             val (personaTitle, personaSub) = when {
                 totalPlays >= 50 -> "Sonic Architect" to "You live inside your headphones—always discovering fresh Bollywood & global waves."
                 totalPlays >= 20 -> "Rhythm Curator" to "Balanced taste with deep replay devotion across eras."
-                else -> "Rising Listener" to "Your Amusic soundtrack is heating up—keep spinning tracks!"
+                else -> "Rising Listener" to "Your Arythm soundtrack is heating up—keep spinning tracks!"
             }
 
             WrappedStats(
@@ -286,22 +290,38 @@ class MusicRepository(
 
     suspend fun loadCuratedPlaylistsWithArt(): List<CuratedBollywoodPlaylist> = withContext(Dispatchers.IO) {
         val seeds = getCuratedBollywoodSeeds()
+        val semaphore = Semaphore(2)
         coroutineScope {
-            seeds.map { seed ->
+            seeds.mapIndexed { idx, seed ->
                 async {
-                    val saavnTracks = JioSaavnHelper.searchFullLengthSongs(seed.searchQuery, limit = 15)
-                    val tracks = if (saavnTracks.isNotEmpty()) {
-                        saavnTracks
-                    } else {
-                        searchItunes(seed.searchQuery, limit = 15).getOrDefault(emptyList())
+                    // Only pre-hydrate the first 8 playlists eagerly; remaining load on open
+                    if (idx >= 8) return@async seed
+                    semaphore.withPermit {
+                        val saavnTracks = JioSaavnHelper.searchFullLengthSongs(seed.searchQuery, limit = 12)
+                        val tracks = if (saavnTracks.isNotEmpty()) {
+                            saavnTracks
+                        } else {
+                            searchItunes(seed.searchQuery, limit = 12).getOrDefault(emptyList())
+                        }
+                        seed.copy(
+                            tracks = tracks,
+                            coverUrl = tracks.firstOrNull()?.artworkUrl
+                        )
                     }
-                    seed.copy(
-                        tracks = tracks,
-                        coverUrl = tracks.firstOrNull()?.artworkUrl
-                    )
                 }
             }.awaitAll()
         }
+    }
+
+    suspend fun fetchCuratedPlaylistById(curatedId: String): CuratedBollywoodPlaylist? = withContext(Dispatchers.IO) {
+        val seed = getCuratedBollywoodSeeds().firstOrNull { it.id == curatedId } ?: return@withContext null
+        val saavnTracks = JioSaavnHelper.searchFullLengthSongs(seed.searchQuery, limit = 18)
+        val tracks = if (saavnTracks.isNotEmpty()) {
+            saavnTracks
+        } else {
+            searchItunes(seed.searchQuery, limit = 18).getOrDefault(emptyList())
+        }
+        seed.copy(tracks = tracks, coverUrl = tracks.firstOrNull()?.artworkUrl)
     }
 
     suspend fun fetchTrendingSongs(): List<Track> = withContext(Dispatchers.IO) {
@@ -367,16 +387,15 @@ class MusicRepository(
             "Yo Yo Honey Singh Shreya Ghoshal bollywood",
             "Arijit Singh 2025 bollywood"
         )
-        val combined = mutableListOf<Track>()
-        for (q in queries) {
-            val saavn = JioSaavnHelper.searchFullLengthSongs(q, limit = 8)
-            if (saavn.isNotEmpty()) {
-                combined.addAll(saavn)
-            } else {
-                searchItunes(q, limit = 8).onSuccess { combined.addAll(it) }
-            }
+        val batches = coroutineScope {
+            queries.map { q ->
+                async {
+                    val saavn = JioSaavnHelper.searchFullLengthSongs(q, limit = 8)
+                    saavn.ifEmpty { searchItunes(q, limit = 8).getOrDefault(emptyList()) }
+                }
+            }.awaitAll()
         }
-        combined.distinctBy { it.id }.take(20)
+        batches.flatten().distinctBy { it.id }.take(20)
     }
 
     suspend fun fetchTracksForQueries(queries: List<String>): List<Track> = withContext(Dispatchers.IO) {
@@ -430,15 +449,100 @@ class MusicRepository(
     }
 
     suspend fun findYouTubeVideoId(track: Track): String? = withContext(Dispatchers.IO) {
-        track.youtubeVideoId?.takeIf { it.isNotBlank() }?.let { return@withContext it }
-        youtubeIdCache[track.id]?.let { return@withContext it }
-        val query = "${track.title} ${track.artist} official music video"
-        val resolved = YouTubeLookupHelper.findBestVideoId(query)
-            ?: YouTubeLookupHelper.findBestVideoId("${track.title} ${track.artist}")
-        if (!resolved.isNullOrBlank()) {
-            youtubeIdCache[track.id] = resolved
+        findCandidateVideoIds(track).firstOrNull()
+    }
+
+    suspend fun findCandidateVideoIds(track: Track): List<String> = withContext(Dispatchers.IO) {
+        val explicit = track.youtubeVideoId?.takeIf { it.isNotBlank() }
+        val cached = youtubeCandidatesCache[track.id]
+        if (!cached.isNullOrEmpty()) {
+            return@withContext if (explicit != null && explicit !in cached) {
+                listOf(explicit) + cached
+            } else {
+                cached
+            }
         }
-        resolved
+        val query = "${track.title} ${track.artist} official music video"
+        val primary = YouTubeLookupHelper.findCandidateVideoIds(query, limit = 3)
+        val combined = if (primary.isNotEmpty()) {
+            primary
+        } else {
+            YouTubeLookupHelper.findCandidateVideoIds("${track.title} ${track.artist} lyrical", limit = 3)
+        }
+        val finalIds = (listOfNotNull(explicit) + combined).distinct()
+        if (finalIds.isNotEmpty()) {
+            youtubeCandidatesCache[track.id] = finalIds
+            youtubeIdCache[track.id] = finalIds.first()
+        }
+        finalIds
+    }
+
+    suspend fun fetchPersonalizedSuggestions(
+        seedArtists: List<String>,
+        seedGenres: List<String>,
+        excludeIds: Set<String>
+    ): Pair<List<Track>, List<AlbumCollection>> = withContext(Dispatchers.IO) {
+        val queries = mutableListOf<String>()
+        seedArtists
+            .map { it.split(",").firstOrNull()?.trim().orEmpty() }
+            .filter { it.isNotBlank() && !it.equals("Bollywood Artist", ignoreCase = true) && !it.equals("Unknown", ignoreCase = true) }
+            .distinct()
+            .take(3)
+            .forEach { artist ->
+                queries.add("$artist hit songs")
+            }
+        seedGenres
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(2)
+            .forEach { genre ->
+                queries.add("$genre top songs albums")
+            }
+        if (queries.isEmpty()) {
+            queries.addAll(
+                listOf(
+                    "Aashiqui 2 Arijit Singh album",
+                    "Rockstar A.R. Rahman Mohit Chauhan",
+                    "Yeh Jawaani Hai Deewani Pritam",
+                    "Karan Aujla Making Memories"
+                )
+            )
+        }
+
+        val fetchedLists = coroutineScope {
+            queries.distinct().take(4).map { q ->
+                async {
+                    val saavn = JioSaavnHelper.searchFullLengthSongs(q, limit = 12)
+                    saavn.ifEmpty { searchItunes(q, limit = 12).getOrDefault(emptyList()) }
+                }
+            }.awaitAll()
+        }
+
+        val allTracks = fetchedLists.flatten().distinctBy { it.id }
+        val suggestedSongs = allTracks
+            .filter { it.id !in excludeIds }
+            .ifEmpty { allTracks }
+            .take(18)
+
+        val albumGroups = allTracks
+            .filter { it.album.isNotBlank() && !it.album.equals("Bollywood", ignoreCase = true) }
+            .groupBy { it.album.trim() }
+            .entries
+            .sortedByDescending { it.value.size }
+            .take(10)
+            .mapIndexed { idx, (albumTitle, tracks) ->
+                val lead = tracks.first()
+                AlbumCollection(
+                    id = "album_${idx}_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                    title = albumTitle,
+                    artist = lead.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Various Artists" },
+                    artworkUrl = tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                    subtitle = if (tracks.size > 1) "${tracks.size} songs" else "Single",
+                    tracks = tracks
+                )
+            }
+
+        suggestedSongs to albumGroups
     }
 
     suspend fun findMusicVideoUrl(track: Track): String? = withContext(Dispatchers.IO) {
@@ -618,17 +722,32 @@ class MusicRepository(
         runCatching {
             val safeId = track.id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
             val targetFile = File(downloadsDir, "$safeId.m4a")
-            val request = Request.Builder().url(track.streamUrl).build()
-            NetworkModule.okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    error("Download failed with HTTP ${response.code}")
-                }
-                val body = response.body ?: error("Empty response body")
-                body.byteStream().use { input ->
-                    FileOutputStream(targetFile).use { output ->
-                        input.copyTo(output)
+            val candidateUrls = listOfNotNull(
+                track.streamUrl.takeIf { it.isNotBlank() },
+                JioSaavnHelper.buildFallbackStreamUrl(track.streamUrl)
+            ).distinct()
+            var downloaded = false
+            var lastCode = 0
+            for (url in candidateUrls) {
+                val request = Request.Builder().url(url).build()
+                NetworkModule.okHttpClient.newCall(request).execute().use { response ->
+                    lastCode = response.code
+                    if (response.isSuccessful) {
+                        val body = response.body ?: return@use
+                        body.byteStream().use { input ->
+                            FileOutputStream(targetFile).use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (targetFile.length() > 0L) {
+                            downloaded = true
+                        }
                     }
                 }
+                if (downloaded) break
+            }
+            if (!downloaded) {
+                error("Download failed with HTTP $lastCode")
             }
             val entity = DownloadedTrackEntity(
                 id = track.id,
@@ -662,6 +781,15 @@ class MusicRepository(
         val entity = dao.getDownloadById(trackId) ?: return@withContext null
         val file = File(entity.localFilePath)
         if (file.exists() && file.length() > 0L) file.absolutePath else null
+    }
+
+    suspend fun resolveOfflinePathsMap(): Map<String, String> = withContext(Dispatchers.IO) {
+        dao.getAllDownloadPaths()
+            .mapNotNull { row ->
+                val file = File(row.localFilePath)
+                if (file.exists() && file.length() > 0L) row.id to file.absolutePath else null
+            }
+            .toMap()
     }
 
     suspend fun importLocalAudioUris(uris: List<Uri>): List<Track> = withContext(Dispatchers.IO) {
@@ -765,7 +893,7 @@ class MusicRepository(
             album = mood?.let { "$it Mix" } ?: (genre ?: "Audius"),
             durationSec = duration,
             artworkUrl = artwork?.large ?: artwork?.medium ?: artwork?.small,
-            streamUrl = "$cleanHost/v1/tracks/$id/stream?app_name=Amusic",
+            streamUrl = "$cleanHost/v1/tracks/$id/stream?app_name=Arythm",
             genre = genre ?: "Discovery",
             playCount = playCount,
             source = TrackSource.AUDIUS

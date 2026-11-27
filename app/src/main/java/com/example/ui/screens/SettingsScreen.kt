@@ -16,31 +16,45 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HighQuality
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,19 +66,27 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.AmusicSettings
 import com.example.model.AccentPalette
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateConfig
 import com.example.model.AudioQualityTier
 import com.example.model.CatalogProvider
 import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
 import com.example.model.SleepTimerOption
+import org.json.JSONObject
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -86,9 +108,16 @@ fun SettingsScreen(
     onSetResumeLastSession: (Boolean) -> Unit = {},
     onSetSleepTimerFadeOut: (Boolean) -> Unit = {},
     onOpenHdSoundStudio: () -> Unit = {},
+    adminUpdateConfig: AppUpdateConfig = AppUpdateConfig(),
+    onOpenWebsite: () -> Unit = {},
+    onSaveAdminUpdateConfig: (AppUpdateConfig) -> Unit = {},
+    onPreviewUpdateCard: () -> Unit = {},
+    onCheckRemoteUpdate: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showDevModal by remember { mutableStateOf(false) }
+    var showAdminPasswordModal by remember { mutableStateOf(false) }
+    var showAdminPanelModal by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -131,8 +160,8 @@ fun SettingsScreen(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Image(
-                            painter = painterResource(id = R.drawable.amusic_logo),
-                            contentDescription = "Amusic Logo",
+                            painter = painterResource(id = R.drawable.arythm_logo),
+                            contentDescription = "Arythm Logo",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(60.dp)
@@ -150,7 +179,7 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Creator & Lead Android Architect · Amusic v1.0",
+                                text = "Creator & Lead Android Architect · Arythm v1.0",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -161,6 +190,56 @@ fun SettingsScreen(
                             tint = MaterialTheme.colorScheme.primary
                         )
                     }
+                }
+            }
+        }
+
+        // Official Arythm Website
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(22.dp))
+                    .clickable(onClick = onOpenWebsite)
+                    .testTag("settings_website_card")
+            ) {
+                Row(
+                    modifier = Modifier.padding(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = "Arythm Official Website",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Official Arythm Website",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = "arythm-ar.vercel.app · Releases, updates & showcase",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open website in browser",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
             }
         }
@@ -195,7 +274,7 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     SettingsSwitchRow(
                         title = "Material You Dynamic Color",
-                        subtitle = "Adapt Amusic colors from your wallpaper",
+                        subtitle = "Adapt Arythm colors from your wallpaper",
                         checked = settings.dynamicColor,
                         onCheckedChange = onSetDynamicColor
                     )
@@ -433,7 +512,7 @@ fun SettingsScreen(
 
                 SettingsSwitchRow(
                     title = "Resume where you left off",
-                    subtitle = "Reopen Amusic on your exact last screen, song, queue & position",
+                    subtitle = "Reopen Arythm on your exact last screen, song, queue & position",
                     checked = settings.resumeLastSession,
                     onCheckedChange = onSetResumeLastSession
                 )
@@ -490,6 +569,53 @@ fun SettingsScreen(
                 )
             }
         }
+
+        // Admin Panel Entry (Very bottom of Settings)
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(20.dp))
+                    .clickable { showAdminPasswordModal = true }
+                    .testTag("settings_admin_panel_btn")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AdminPanelSettings,
+                        contentDescription = "Admin Panel",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Admin Panel",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (adminUpdateConfig.isUpdateActive) {
+                                "Update card active · v${adminUpdateConfig.versionName}"
+                            } else {
+                                "Publish app updates & release notices (Password required)"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.Lock,
+                        contentDescription = "Password protected",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
     }
 
     if (showDevModal) {
@@ -502,7 +628,7 @@ fun SettingsScreen(
                     tint = MaterialTheme.colorScheme.primary
                 )
             },
-            title = { Text("Amusic — Developed by Ayush Raj") },
+            title = { Text("Arythm — Developed by Ayush Raj") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -511,14 +637,24 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = "Amusic brings an Echo Music-inspired ad-free listening experience with Media3 ExoPlayer background playback, real-time synced lyrics via LRCLIB, offline track caching, local audio playback, custom Material You themes, and Amusic Wrapped listening insights.",
+                        text = "Arythm brings an ad-free listening experience with Media3 ExoPlayer background playback, real-time synced lyrics via LRCLIB, offline track caching, local audio playback, custom Material You themes, and Arythm Wrapped listening insights.",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     Text(
-                        text = "Stack: Kotlin · Jetpack Compose · Material 3 · Media3 ExoPlayer · Room · DataStore · Retrofit · Coil",
+                        text = "Official Website: https://arythm-ar.vercel.app",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.primary
                     )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showDevModal = false
+                        onOpenWebsite()
+                    }
+                ) {
+                    Text("Visit Website")
                 }
             },
             confirmButton = {
@@ -527,6 +663,377 @@ fun SettingsScreen(
                 }
             }
         )
+    }
+
+    if (showAdminPasswordModal) {
+        AdminPasswordDialog(
+            onDismiss = { showAdminPasswordModal = false },
+            onAuthenticated = {
+                showAdminPasswordModal = false
+                showAdminPanelModal = true
+            }
+        )
+    }
+
+    if (showAdminPanelModal) {
+        AdminPanelDialog(
+            initialConfig = adminUpdateConfig,
+            onDismiss = { showAdminPanelModal = false },
+            onSave = { updated ->
+                onSaveAdminUpdateConfig(updated)
+                if (!updated.isUpdateActive) {
+                    onCheckRemoteUpdate(updated.remoteManifestUrl)
+                }
+                showAdminPanelModal = false
+            },
+            onPreview = { updated ->
+                onSaveAdminUpdateConfig(updated.copy(isUpdateActive = true))
+                onPreviewUpdateCard()
+                showAdminPanelModal = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminPasswordDialog(
+    onDismiss: () -> Unit,
+    onAuthenticated: () -> Unit
+) {
+    var password by remember { mutableStateOf("") }
+    var showError by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.Lock,
+                contentDescription = "Admin Password",
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = { Text("Admin Verification") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Enter the Arythm admin password to manage launch update cards and website releases.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = {
+                        password = it
+                        showError = false
+                    },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    isError = showError,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_password_input")
+                )
+                if (showError) {
+                    Text(
+                        text = "Incorrect password. Please try again.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("admin_password_error")
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (password == "arythmapp") {
+                        onAuthenticated()
+                    } else {
+                        showError = true
+                    }
+                },
+                modifier = Modifier.testTag("admin_password_submit_btn")
+            ) {
+                Text("Unlock")
+            }
+        }
+    )
+}
+
+@Composable
+private fun AdminPanelDialog(
+    initialConfig: AppUpdateConfig,
+    onDismiss: () -> Unit,
+    onSave: (AppUpdateConfig) -> Unit,
+    onPreview: (AppUpdateConfig) -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    var isUpdateActive by remember { mutableStateOf(initialConfig.isUpdateActive) }
+    var userToggledSwitchExplicitly by remember { mutableStateOf(false) }
+    var versionCodeText by remember { mutableStateOf(initialConfig.versionCode.toString()) }
+    var versionName by remember { mutableStateOf(initialConfig.versionName) }
+    var title by remember { mutableStateOf(initialConfig.title) }
+    var message by remember { mutableStateOf(initialConfig.message) }
+    var websiteUrl by remember { mutableStateOf(initialConfig.websiteUrl) }
+    var remoteManifestUrl by remember { mutableStateOf(initialConfig.remoteManifestUrl) }
+    var copiedJson by remember { mutableStateOf(false) }
+
+    fun markEditedAutoEnable() {
+        if (!userToggledSwitchExplicitly) {
+            isUpdateActive = true
+        }
+    }
+
+    fun buildDraftConfig(forceActive: Boolean? = null): AppUpdateConfig {
+        val code = versionCodeText.trim().toIntOrNull()?.coerceAtLeast(1) ?: initialConfig.versionCode
+        val rawWeb = websiteUrl.trim().ifBlank { "https://arythm-ar.vercel.app" }
+        val normalizedWeb = if (rawWeb.startsWith("http://") || rawWeb.startsWith("https://")) rawWeb else "https://$rawWeb"
+        return AppUpdateConfig(
+            isUpdateActive = forceActive ?: isUpdateActive,
+            versionCode = code,
+            versionName = versionName.trim().ifBlank { "2.0" },
+            title = title.trim().ifBlank { "New Arythm Update Available" },
+            message = message.trim().ifBlank {
+                "Tap Update below to visit the official Arythm website."
+            },
+            websiteUrl = normalizedWeb,
+            remoteManifestUrl = remoteManifestUrl.trim().ifBlank { "https://arythm-ar.vercel.app/update.json" }
+        )
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(26.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .padding(16.dp)
+                .widthIn(max = 540.dp)
+                .fillMaxWidth()
+                .heightIn(max = 680.dp)
+                .testTag("admin_panel_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AdminPanelSettings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Arythm Admin Panel",
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = "Publish an update card that pops up on app open",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                            Text(
+                                text = "Show Update Popup on Launch",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (isUpdateActive) "Active — pops up when app opens" else "Hidden — toggle ON or tap Publish",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isUpdateActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = isUpdateActive,
+                            onCheckedChange = {
+                                userToggledSwitchExplicitly = true
+                                isUpdateActive = it
+                            },
+                            modifier = Modifier.testTag("admin_update_active_switch")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = versionCodeText,
+                        onValueChange = { input ->
+                            versionCodeText = input.filter { it.isDigit() }
+                            markEditedAutoEnable()
+                        },
+                        label = { Text("Version Code") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = versionName,
+                        onValueChange = {
+                            versionName = it
+                            markEditedAutoEnable()
+                        },
+                        label = { Text("Version Name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = {
+                        title = it
+                        markEditedAutoEnable()
+                    },
+                    label = { Text("Update Card Title") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_title_input")
+                )
+
+                OutlinedTextField(
+                    value = message,
+                    onValueChange = {
+                        message = it
+                        markEditedAutoEnable()
+                    },
+                    label = { Text("Update Details / What's New") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_update_message_input")
+                )
+
+                OutlinedTextField(
+                    value = websiteUrl,
+                    onValueChange = { websiteUrl = it },
+                    label = { Text("Update Redirect URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = remoteManifestUrl,
+                    onValueChange = { remoteManifestUrl = it },
+                    label = { Text("Website Manifest JSON (for all users)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Tip: To show the card across all phones remotely, upload update.json to arythm-ar.vercel.app/update.json with updateAvailable: true.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val draft = buildDraftConfig(forceActive = true)
+                            val json = JSONObject().apply {
+                                put("updateAvailable", true)
+                                put("versionCode", draft.versionCode)
+                                put("versionName", draft.versionName)
+                                put("title", draft.title)
+                                put("message", draft.message)
+                                put("updateUrl", draft.websiteUrl)
+                            }.toString(2)
+                            clipboard.setText(AnnotatedString(json))
+                            copiedJson = true
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_copy_json_btn")
+                    ) {
+                        Icon(
+                            imageVector = if (copiedJson) Icons.Filled.Check else Icons.Filled.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(if (copiedJson) "Copied!" else "Copy JSON", maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = { onPreview(buildDraftConfig(forceActive = true)) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("admin_preview_update_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Preview Card", maxLines = 1)
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onSave(buildDraftConfig()) },
+                        modifier = Modifier.testTag("admin_save_update_btn")
+                    ) {
+                        Text(if (isUpdateActive) "Publish & Apply" else "Save Hidden")
+                    }
+                }
+            }
+        }
     }
 }
 

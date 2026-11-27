@@ -1,6 +1,6 @@
 {
-  "name": "Amusic",
-  "description": "Amusic — Material You music streaming and local audio player with synced lyrics, custom playlists, offline downloads, and listening stats, developed by Ayush Raj.",
+  "name": "Arythm",
+  "description": "Arythm — Material You music streaming and local audio player with synced lyrics, custom playlists, offline downloads, and listening stats, developed by Ayush Raj.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -6,6 +6,11 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+data class DownloadPathProjection(
+    val id: String,
+    val localFilePath: String
+)
+
 @Dao
 interface MusicDao {
 
@@ -53,6 +58,9 @@ interface MusicDao {
 
     @Query("SELECT * FROM downloaded_tracks WHERE id = :trackId LIMIT 1")
     suspend fun getDownloadById(trackId: String): DownloadedTrackEntity?
+
+    @Query("SELECT id, localFilePath FROM downloaded_tracks")
+    suspend fun getAllDownloadPaths(): List<DownloadPathProjection>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertDownload(entity: DownloadedTrackEntity)

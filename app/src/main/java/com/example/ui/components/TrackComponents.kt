@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -41,9 +42,11 @@ import androidx.compose.material.icons.filled.Lyrics
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.QueuePlayNext
 import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +57,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -82,7 +86,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
+import com.example.model.AlbumCollection
 import com.example.model.CuratedBollywoodPlaylist
 import com.example.model.Playlist
 import com.example.model.Track
@@ -93,20 +99,28 @@ fun ArtworkImage(
     artworkUrl: String?,
     contentDescription: String,
     modifier: Modifier = Modifier,
-    cornerRadius: Dp = 12.dp
+    cornerRadius: Dp = 12.dp,
+    maxSizePx: Int = 360
 ) {
     val context = LocalContext.current
-    val modelData: Any = when {
-        artworkUrl.isNullOrBlank() -> R.drawable.img_default_cover_1795687184743
-        artworkUrl.startsWith("/") -> File(artworkUrl)
-        else -> artworkUrl
+    val modelData: Any = remember(artworkUrl) {
+        when {
+            artworkUrl.isNullOrBlank() -> R.drawable.img_default_cover_1795687184743
+            artworkUrl.startsWith("/") -> File(artworkUrl)
+            else -> artworkUrl
+        }
+    }
+    val imageRequest = remember(modelData, maxSizePx) {
+        ImageRequest.Builder(context)
+            .data(modelData)
+            .size(maxSizePx)
+            .precision(Precision.INEXACT)
+            .crossfade(false)
+            .build()
     }
 
     AsyncImage(
-        model = ImageRequest.Builder(context)
-            .data(modelData)
-            .crossfade(true)
-            .build(),
+        model = imageRequest,
         placeholder = painterResource(id = R.drawable.img_default_cover_1795687184743),
         error = painterResource(id = R.drawable.img_default_cover_1795687184743),
         contentDescription = contentDescription,
@@ -123,6 +137,24 @@ fun EqualizerBars(
     color: Color = MaterialTheme.colorScheme.primary,
     modifier: Modifier = Modifier
 ) {
+    if (!isPlaying) {
+        Canvas(modifier = modifier) {
+            val barWidth = size.width / 5f
+            val gap = barWidth
+            listOf(0.35f, 0.55f, 0.25f).forEachIndexed { idx, fraction ->
+                val h = size.height * fraction
+                val left = idx * (barWidth + gap)
+                drawRoundRect(
+                    color = color,
+                    topLeft = Offset(left, size.height - h),
+                    size = Size(barWidth, h),
+                    cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                )
+            }
+        }
+        return
+    }
+
     val transition = rememberInfiniteTransition(label = "eq_bars")
     val bar1 by transition.animateFloat(
         initialValue = 0.25f,
@@ -155,7 +187,7 @@ fun EqualizerBars(
     Canvas(modifier = modifier) {
         val barWidth = size.width / 5f
         val gap = barWidth
-        val heights = if (isPlaying) listOf(bar1, bar2, bar3) else listOf(0.35f, 0.55f, 0.25f)
+        val heights = listOf(bar1, bar2, bar3)
         heights.forEachIndexed { idx, fraction ->
             val h = size.height * fraction
             val left = idx * (barWidth + gap)
@@ -178,6 +210,7 @@ fun TrackListItem(
     onClick: () -> Unit,
     onFavoriteClick: () -> Unit,
     onMoreClick: () -> Unit,
+    onAddToQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val containerColor = if (isCurrentTrack) {
@@ -189,25 +222,26 @@ fun TrackListItem(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(containerColor)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
             .testTag("track_item_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(54.dp)) {
+        Box(modifier = Modifier.size(48.dp)) {
             ArtworkImage(
                 artworkUrl = track.artworkUrl,
                 contentDescription = "${track.title} artwork",
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 12.dp
+                cornerRadius = 10.dp,
+                maxSizePx = 192
             )
             if (isCurrentTrack) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color.Black.copy(alpha = 0.52f)),
                     contentAlignment = Alignment.Center
                 ) {
@@ -220,12 +254,12 @@ fun TrackListItem(
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(10.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = track.title,
-                style = MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = if (isCurrentTrack) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -233,7 +267,7 @@ fun TrackListItem(
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 if (track.isDownloaded) {
                     Icon(
@@ -251,7 +285,7 @@ fun TrackListItem(
                             append(formatDurationSec(track.durationSec))
                         }
                     },
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -276,7 +310,24 @@ fun TrackListItem(
                 Icon(
                     imageVector = if (track.isFavorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                     contentDescription = if (track.isFavorite) "Remove from favorites" else "Save to favorites",
-                    tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (track.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        if (onAddToQueue != null) {
+            IconButton(
+                onClick = onAddToQueue,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("add_queue_btn_${track.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.QueueMusic,
+                    contentDescription = "Add ${track.title} to queue",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -290,7 +341,8 @@ fun TrackListItem(
             Icon(
                 imageVector = Icons.Filled.MoreVert,
                 contentDescription = "Track options",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp)
             )
         }
     }
@@ -436,15 +488,204 @@ fun CuratedPlaylistCard(
     }
 }
 
+@Composable
+fun AlbumCardHorizontal(
+    album: AlbumCollection,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .width(152.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp)
+            .testTag("album_card_${album.id}")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(144.dp)
+        ) {
+            ArtworkImage(
+                artworkUrl = album.artworkUrl,
+                contentDescription = album.title,
+                modifier = Modifier.fillMaxSize(),
+                cornerRadius = 14.dp
+            )
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.62f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Album,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = album.subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp)
+                    .size(34.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Open ${album.title}",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Text(
+            text = album.title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = "Album · ${album.artist}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AlbumDetailSheet(
+    album: AlbumCollection,
+    currentTrackId: String?,
+    isPlaying: Boolean,
+    downloadingIds: Set<String>,
+    onDismiss: () -> Unit,
+    onPlayTrack: (Track, List<Track>) -> Unit,
+    onShufflePlay: (List<Track>) -> Unit,
+    onToggleFavorite: (Track) -> Unit,
+    onAddToQueue: (Track) -> Unit,
+    onOpenTrackOptions: (Track) -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp)
+                .testTag("album_detail_sheet"),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ArtworkImage(
+                        artworkUrl = album.artworkUrl,
+                        contentDescription = album.title,
+                        modifier = Modifier.size(72.dp),
+                        cornerRadius = 16.dp
+                    )
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = album.title,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${album.artist} · ${album.tracks.size} songs",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            album.tracks.firstOrNull()?.let { onPlayTrack(it, album.tracks) }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Play Album")
+                    }
+                    OutlinedButton(
+                        onClick = { onShufflePlay(album.tracks) },
+                        shape = CircleShape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Shuffle")
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            }
+
+            items(album.tracks, key = { "alb_${album.id}_${it.id}" }) { track ->
+                TrackListItem(
+                    track = track,
+                    isCurrentTrack = track.id == currentTrackId,
+                    isPlaying = isPlaying,
+                    isDownloading = track.id in downloadingIds,
+                    onClick = { onPlayTrack(track, album.tracks) },
+                    onFavoriteClick = { onToggleFavorite(track) },
+                    onAddToQueue = { onAddToQueue(track) },
+                    onMoreClick = { onOpenTrackOptions(track) }
+                )
+            }
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackOptionsSheet(
     track: Track,
     isDownloading: Boolean,
+    isPinnedToFlashCards: Boolean = false,
     onDismiss: () -> Unit,
     onStartRadio: () -> Unit,
     onPlayNext: () -> Unit,
     onAddToQueue: () -> Unit,
+    onToggleFlashCard: (() -> Unit)? = null,
     onToggleFavorite: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onShare: () -> Unit,
@@ -562,6 +803,15 @@ fun TrackOptionsSheet(
                     testTag = "sheet_add_queue",
                     onClick = { onAddToQueue(); onDismiss() }
                 )
+                if (onToggleFlashCard != null) {
+                    SheetOptionRow(
+                        icon = Icons.Filled.PushPin,
+                        label = if (isPinnedToFlashCards) "Remove from Home Cards" else "Pin to Home Cards",
+                        subtitle = if (isPinnedToFlashCards) "Currently displayed on Home Flash Cards" else "Show this song on your Home interface cards",
+                        testTag = "sheet_toggle_flash_card",
+                        onClick = { onToggleFlashCard(); onDismiss() }
+                    )
+                }
                 SheetOptionRow(
                     icon = Icons.Filled.Fullscreen,
                     label = "Ambient Mode",

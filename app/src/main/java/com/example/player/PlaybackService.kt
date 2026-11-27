@@ -47,7 +47,7 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         val httpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Amusic/1.0")
+            .setUserAgent("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Arythm/1.0")
             .setConnectTimeoutMs(15_000)
             .setReadTimeoutMs(30_000)
             .setAllowCrossProtocolRedirects(true)
@@ -64,10 +64,10 @@ class PlaybackService : MediaSessionService() {
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        // Enable 32-bit float PCM output for Full HD Sound fidelity and headroom
+        // Use standard hardware PCM output so Android Equalizer/BassBoost/Virtualizer DSP works glitch-free
         val renderersFactory = DefaultRenderersFactory(this)
-            .setEnableAudioFloatOutput(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
+            .setEnableAudioFloatOutput(false)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
 
         // Always prefer highest available audio bitrate and channel count
         val trackSelector = DefaultTrackSelector(this).apply {
@@ -87,7 +87,7 @@ class PlaybackService : MediaSessionService() {
             .setPauseAtEndOfMediaItems(false)
             .build()
 
-        player.skipSilenceEnabled = _hdConfig.value.skipSilence
+        runCatching { player.skipSilenceEnabled = _hdConfig.value.skipSilence }
         activePlayer = player
 
         player.addListener(object : Player.Listener {
@@ -97,12 +97,12 @@ class PlaybackService : MediaSessionService() {
             }
 
             override fun onTracksChanged(tracks: Tracks) {
-                updateAudioDiagnostics(player.audioFormat, tracks)
+                runCatching { updateAudioDiagnostics(player.audioFormat, tracks) }
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
-                    updateAudioDiagnostics(player.audioFormat, player.currentTracks)
+                    runCatching { updateAudioDiagnostics(player.audioFormat, player.currentTracks) }
                 }
             }
         })
@@ -118,9 +118,12 @@ class PlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        mediaSession = MediaSession.Builder(this, player)
-            .setSessionActivity(sessionActivityIntent)
-            .build()
+        mediaSession = runCatching {
+            MediaSession.Builder(this, player)
+                .setSessionActivity(sessionActivityIntent)
+                .build()
+        }.getOrNull()
+        isSessionActive = mediaSession != null
     }
 
     private fun updateAudioDiagnostics(audioFormat: Format?, tracks: Tracks) {
@@ -137,7 +140,7 @@ class PlaybackService : MediaSessionService() {
         val bitrate = trackFormat?.bitrate?.takeIf { it > 0 }?.div(1000) ?: 320
         val mime = trackFormat?.sampleMimeType ?: trackFormat?.codecs
         val codecLabel = when {
-            mime == null -> "AAC / 32-bit Float PCM"
+            mime == null -> "AAC-LC · 320K HD PCM"
             mime.contains("flac", ignoreCase = true) -> "FLAC Lossless"
             mime.contains("wav", ignoreCase = true) || mime.contains("raw", ignoreCase = true) -> "PCM Lossless"
             mime.contains("mp4a", ignoreCase = true) || mime.contains("aac", ignoreCase = true) -> "AAC-LC HD"
@@ -152,7 +155,7 @@ class PlaybackService : MediaSessionService() {
                 sampleRateHz = sampleRate,
                 channelCount = channels,
                 bitrateKbps = bitrate,
-                floatOutputActive = true,
+                floatOutputActive = false,
                 dspActive = _hdConfig.value.hdAudioEnabled
             )
         }
@@ -178,6 +181,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        isSessionActive = false
         releaseAllEffects()
         activePlayer = null
         currentAudioSessionId = C.AUDIO_SESSION_ID_UNSET
@@ -190,12 +194,18 @@ class PlaybackService : MediaSessionService() {
     }
 
     companion object {
+        @Volatile
+        var isSessionActive: Boolean = false
+            private set
+
         private var activePlayer: ExoPlayer? = null
         private var equalizer: Equalizer? = null
         private var bassBoost: BassBoost? = null
         private var virtualizer: Virtualizer? = null
         private var loudnessEnhancer: LoudnessEnhancer? = null
         private var currentAudioSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+        private var effectsSessionId: Int = C.AUDIO_SESSION_ID_UNSET
+        private var appliedConfigForSession: HdAudioConfig? = null
 
         private val _hdConfig = MutableStateFlow(HdAudioConfig())
         val hdConfig: StateFlow<HdAudioConfig> = _hdConfig.asStateFlow()
@@ -216,17 +226,29 @@ class PlaybackService : MediaSessionService() {
         }
 
         fun applyHdAudioConfig(config: HdAudioConfig) {
+            val skipChanged = _hdConfig.value.skipSilence != config.skipSilence
+            val configChanged = _hdConfig.value != config
             _hdConfig.value = config
             _activePreset.value = config.preset
-            activePlayer?.skipSilenceEnabled = config.skipSilence
-            _audioDiagnostics.update { it.copy(dspActive = config.hdAudioEnabled) }
+            if (skipChanged) {
+                runCatching { activePlayer?.skipSilenceEnabled = config.skipSilence }
+            }
+            if (configChanged) {
+                _audioDiagnostics.update { it.copy(dspActive = config.hdAudioEnabled) }
+            }
 
             if (!config.hdAudioEnabled) {
-                disableAllEffects()
+                if (appliedConfigForSession != config || effectsSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                    disableAllEffects()
+                    appliedConfigForSession = config
+                }
                 return
             }
 
             if (currentAudioSessionId != C.AUDIO_SESSION_ID_UNSET && currentAudioSessionId > 0) {
+                if (appliedConfigForSession == config && effectsSessionId == currentAudioSessionId) {
+                    return
+                }
                 attachOrRefreshEffects(currentAudioSessionId)
             }
         }
@@ -236,8 +258,15 @@ class PlaybackService : MediaSessionService() {
             val config = _hdConfig.value
             if (!config.hdAudioEnabled) {
                 disableAllEffects()
+                appliedConfigForSession = config
                 return
             }
+
+            if (effectsSessionId != C.AUDIO_SESSION_ID_UNSET && effectsSessionId != audioSessionId) {
+                releaseAllEffects()
+            }
+            effectsSessionId = audioSessionId
+            appliedConfigForSession = config
 
             // 1. 5-Band Graphic Equalizer
             runCatching {
@@ -245,6 +274,7 @@ class PlaybackService : MediaSessionService() {
                     equalizer = Equalizer(0, audioSessionId)
                 }
                 val eq = equalizer ?: return@runCatching
+                if (!eq.hasControl()) return@runCatching
                 eq.enabled = true
                 val bands = eq.numberOfBands.toInt()
                 val range = eq.bandLevelRange
@@ -277,6 +307,7 @@ class PlaybackService : MediaSessionService() {
                     bassBoost = BassBoost(0, audioSessionId)
                 }
                 bassBoost?.let { bb ->
+                    if (!bb.hasControl()) return@let
                     val strength = config.bassBoostStrength.coerceIn(0, 1000).toShort()
                     bb.enabled = strength > 0
                     if (bb.strengthSupported && strength > 0) {
@@ -291,6 +322,7 @@ class PlaybackService : MediaSessionService() {
                     virtualizer = Virtualizer(0, audioSessionId)
                 }
                 virtualizer?.let { v ->
+                    if (!v.hasControl()) return@let
                     val strength = config.virtualizerStrength.coerceIn(0, 1000).toShort()
                     v.enabled = strength > 0
                     if (v.strengthSupported && strength > 0) {
@@ -305,6 +337,7 @@ class PlaybackService : MediaSessionService() {
                     loudnessEnhancer = LoudnessEnhancer(audioSessionId)
                 }
                 loudnessEnhancer?.let { le ->
+                    if (!le.hasControl()) return@let
                     val gain = config.loudnessGainMb.coerceIn(0, 1000)
                     le.enabled = gain > 0
                     if (gain > 0) {
@@ -330,6 +363,8 @@ class PlaybackService : MediaSessionService() {
             bassBoost = null
             virtualizer = null
             loudnessEnhancer = null
+            effectsSessionId = C.AUDIO_SESSION_ID_UNSET
+            appliedConfigForSession = null
         }
     }
 }

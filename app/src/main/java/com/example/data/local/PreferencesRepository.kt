@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AccentPalette
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateConfig
 import com.example.model.AudioQualityTier
 import com.example.model.CatalogProvider
 import com.example.model.EqualizerPreset
@@ -18,13 +19,19 @@ import com.example.model.HdAudioConfig
 import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
 import com.example.model.SavedPlaybackSession
+import com.example.model.Track
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.IOException
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "amusic_prefs")
+private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "arythm_session_prefs")
 
 data class AmusicSettings(
     val themeMode: AppThemeMode = AppThemeMode.DARK,
@@ -78,9 +85,23 @@ class PreferencesRepository(private val context: Context) {
         val RESUME_LAST_SESSION = booleanPreferencesKey("resume_last_session")
         val SLEEP_FADE_OUT = booleanPreferencesKey("sleep_fade_out")
         val SAVED_SESSION_JSON = stringPreferencesKey("saved_playback_session_json")
+
+        // Admin & Update Publisher Config
+        val UPDATE_CONFIG_JSON = stringPreferencesKey("admin_update_config_json")
+
+        // Custom User Home Flash Card Songs
+        val CUSTOM_FLASH_CARD_TRACKS_JSON = stringPreferencesKey("custom_flash_card_tracks_json")
     }
 
-    val settingsFlow: Flow<AmusicSettings> = context.dataStore.data.map { prefs ->
+    private val safePrefsData: Flow<Preferences> = context.dataStore.data.catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+    }
+
+    private val safeSessionPrefsData: Flow<Preferences> = context.sessionDataStore.data.catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+    }
+
+    val settingsFlow: Flow<AmusicSettings> = safePrefsData.map { prefs ->
         val customBands = prefs[Keys.CUSTOM_EQ_BANDS]
             ?.split(",")
             ?.mapNotNull { it.trim().toIntOrNull() }
@@ -125,22 +146,50 @@ class PreferencesRepository(private val context: Context) {
             resumeLastSession = prefs[Keys.RESUME_LAST_SESSION] ?: true,
             sleepTimerFadeOut = prefs[Keys.SLEEP_FADE_OUT] ?: true
         )
-    }
+    }.distinctUntilChanged()
 
-    val recentSearchesFlow: Flow<List<String>> = context.dataStore.data.map { prefs ->
+    val recentSearchesFlow: Flow<List<String>> = safePrefsData.map { prefs ->
         prefs[Keys.RECENT_SEARCHES]
             ?.split("|")
             ?.filter { it.isNotBlank() }
             ?: emptyList()
+    }.distinctUntilChanged()
+
+    val updateConfigFlow: Flow<AppUpdateConfig> = safePrefsData.map { prefs ->
+        decodeUpdateConfig(prefs[Keys.UPDATE_CONFIG_JSON])
+    }.distinctUntilChanged()
+
+    suspend fun getUpdateConfigOnce(): AppUpdateConfig {
+        val raw = runCatching { safePrefsData.first()[Keys.UPDATE_CONFIG_JSON] }.getOrNull()
+        return decodeUpdateConfig(raw)
     }
 
-    val savedSessionFlow: Flow<SavedPlaybackSession> = context.dataStore.data.map { prefs ->
-        decodeSession(prefs[Keys.SAVED_SESSION_JSON])
+    suspend fun saveUpdateConfig(config: AppUpdateConfig) {
+        val encoded = json.encodeToString(config)
+        context.dataStore.edit { it[Keys.UPDATE_CONFIG_JSON] = encoded }
     }
+
+    val customFlashCardTracksFlow: Flow<List<Track>> = safePrefsData.map { prefs ->
+        decodeTrackList(prefs[Keys.CUSTOM_FLASH_CARD_TRACKS_JSON])
+    }.distinctUntilChanged()
+
+    suspend fun saveCustomFlashCardTracks(tracks: List<Track>) {
+        val trimmed = tracks.distinctBy { it.id }.take(15)
+        val encoded = json.encodeToString(trimmed)
+        context.dataStore.edit { it[Keys.CUSTOM_FLASH_CARD_TRACKS_JSON] = encoded }
+    }
+
+    val savedSessionFlow: Flow<SavedPlaybackSession> = safeSessionPrefsData.map { prefs ->
+        decodeSession(prefs[Keys.SAVED_SESSION_JSON])
+    }.distinctUntilChanged()
 
     suspend fun getSavedSessionOnce(): SavedPlaybackSession {
-        val raw = context.dataStore.data.first()[Keys.SAVED_SESSION_JSON]
-        return decodeSession(raw)
+        val fromSessionStore = runCatching { safeSessionPrefsData.first()[Keys.SAVED_SESSION_JSON] }.getOrNull()
+        if (!fromSessionStore.isNullOrBlank()) {
+            return decodeSession(fromSessionStore)
+        }
+        val legacyRaw = runCatching { safePrefsData.first()[Keys.SAVED_SESSION_JSON] }.getOrNull()
+        return decodeSession(legacyRaw)
     }
 
     suspend fun getSettingsOnce(): AmusicSettings = settingsFlow.first()
@@ -150,7 +199,7 @@ class PreferencesRepository(private val context: Context) {
         val clampedIdx = if (trimmedQueue.isEmpty()) -1 else session.currentIndex.coerceIn(0, trimmedQueue.lastIndex)
         val normalized = session.copy(queue = trimmedQueue, currentIndex = clampedIdx)
         val encoded = json.encodeToString(normalized)
-        context.dataStore.edit { it[Keys.SAVED_SESSION_JSON] = encoded }
+        context.sessionDataStore.edit { it[Keys.SAVED_SESSION_JSON] = encoded }
     }
 
     suspend fun updateNavigationSnapshot(
@@ -160,7 +209,7 @@ class PreferencesRepository(private val context: Context) {
         lastPlaylistName: String? = null,
         lastCuratedId: String? = null
     ) {
-        context.dataStore.edit { prefs ->
+        context.sessionDataStore.edit { prefs ->
             val current = decodeSession(prefs[Keys.SAVED_SESSION_JSON])
             val updated = current.copy(
                 wasPlayerExpanded = wasPlayerExpanded,
@@ -177,6 +226,18 @@ class PreferencesRepository(private val context: Context) {
         if (raw.isNullOrBlank()) return SavedPlaybackSession()
         return runCatching { json.decodeFromString<SavedPlaybackSession>(raw) }
             .getOrDefault(SavedPlaybackSession())
+    }
+
+    private fun decodeUpdateConfig(raw: String?): AppUpdateConfig {
+        if (raw.isNullOrBlank()) return AppUpdateConfig()
+        return runCatching { json.decodeFromString<AppUpdateConfig>(raw) }
+            .getOrDefault(AppUpdateConfig())
+    }
+
+    private fun decodeTrackList(raw: String?): List<Track> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<Track>>(raw) }
+            .getOrDefault(emptyList())
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {

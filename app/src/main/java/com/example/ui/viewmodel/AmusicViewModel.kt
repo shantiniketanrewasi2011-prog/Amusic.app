@@ -8,9 +8,13 @@ import com.example.ai.TinyFishAiService
 import com.example.data.local.AmusicSettings
 import com.example.data.local.PreferencesRepository
 import com.example.data.remote.JioSaavnHelper
+import com.example.data.remote.NetworkModule
 import com.example.data.repository.MusicRepository
 import com.example.model.AccentPalette
+import com.example.model.ActiveUpdateBanner
+import com.example.model.AlbumCollection
 import com.example.model.AppThemeMode
+import com.example.model.AppUpdateConfig
 import com.example.model.AudioFormatDiagnostics
 import com.example.model.AudioQualityTier
 import com.example.model.CatalogProvider
@@ -32,6 +36,7 @@ import com.example.model.WrappedStats
 import com.example.player.PlaybackController
 import com.example.player.PlayerUiState
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -110,15 +115,81 @@ class AmusicViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playerState: StateFlow<PlayerUiState> = playbackController.state
+    val playbackPositionMs: StateFlow<Long> = playbackController.positionMs
     val activeEqualizerPreset: StateFlow<EqualizerPreset> = playbackController.activeEqualizerPreset
     val hdAudioConfig: StateFlow<HdAudioConfig> = playbackController.hdAudioConfig
     val audioDiagnostics: StateFlow<AudioFormatDiagnostics> = playbackController.audioDiagnostics
 
+    val adminUpdateConfig: StateFlow<AppUpdateConfig> = preferences.updateConfigFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppUpdateConfig())
+
+    private val _remoteUpdateBanner = MutableStateFlow<ActiveUpdateBanner?>(null)
+    private val _updateDismissed = MutableStateFlow(false)
+
+    val activeUpdateBanner: StateFlow<ActiveUpdateBanner?> = combine(
+        adminUpdateConfig,
+        _remoteUpdateBanner,
+        _updateDismissed
+    ) { adminConfig, remoteBanner, dismissed ->
+        if (dismissed) {
+            null
+        } else if (adminConfig.isUpdateActive) {
+            val cleanWebsite = adminConfig.websiteUrl.trim()
+                .ifBlank { "https://arythm-ar.vercel.app" }
+                .let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+            ActiveUpdateBanner(
+                versionCode = adminConfig.versionCode,
+                versionName = adminConfig.versionName.trim().ifBlank { "2.0" },
+                title = adminConfig.title.trim().ifBlank { "New Arythm Update Available" },
+                message = adminConfig.message.trim().ifBlank {
+                    "Tap Update below to visit the official Arythm website."
+                },
+                updateUrl = cleanWebsite,
+                sourceLabel = "New Version"
+            )
+        } else {
+            remoteBanner
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
     val favoriteIds: StateFlow<Set<String>> = repository.favoriteIdsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
 
     val downloadedIds: StateFlow<Set<String>> = repository.downloadedIdsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+
+    val customFlashCardTracks: StateFlow<List<Track>> = combine(
+        preferences.customFlashCardTracksFlow,
+        favoriteIds,
+        downloadedIds
+    ) { tracks, favs, dls ->
+        tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    private val _rawPersonalizedSongs = MutableStateFlow<List<Track>>(emptyList())
+    val personalizedSongs: StateFlow<List<Track>> = combine(
+        _rawPersonalizedSongs,
+        favoriteIds,
+        downloadedIds
+    ) { tracks, favs, dls ->
+        tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _rawPersonalizedAlbums = MutableStateFlow<List<AlbumCollection>>(emptyList())
+    val personalizedAlbums: StateFlow<List<AlbumCollection>> = combine(
+        _rawPersonalizedAlbums,
+        favoriteIds,
+        downloadedIds
+    ) { albums, favs, dls ->
+        albums.map { album ->
+            album.copy(
+                tracks = album.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _personalizedSubtitle = MutableStateFlow("Personalized mixes & albums for you")
+    val personalizedSubtitle: StateFlow<String> = _personalizedSubtitle.asStateFlow()
 
     val favorites: StateFlow<List<Track>> = repository.favoritesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -232,6 +303,7 @@ class AmusicViewModel(
 
     init {
         loadHomeDiscovery()
+        checkRemoteUpdate()
 
         playbackController.onRepeatModePersisted = { mode ->
             viewModelScope.launch {
@@ -271,6 +343,123 @@ class AmusicViewModel(
                     }
                 }
         }
+        viewModelScope.launch {
+            combine(recentHistory, favorites) { history, favs ->
+                val combined = (history.take(25) + favs.take(15))
+                val topArtists = combined
+                    .mapNotNull { it.artist.split(",").firstOrNull()?.trim() }
+                    .filter { it.isNotBlank() && !it.equals("Bollywood Artist", ignoreCase = true) }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .map { it.key }
+                    .take(3)
+                val topGenres = combined
+                    .map { it.genre.trim() }
+                    .filter { it.isNotBlank() }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .map { it.key }
+                    .take(2)
+                Triple(topArtists, topGenres, history.take(10).map { it.id }.toSet())
+            }
+                .distinctUntilChanged { a, b -> a.first == b.first && a.second == b.second }
+                .collect { (seedArtists, seedGenres, excludeIds) ->
+                    delay(750L)
+                    val label = if (seedArtists.isNotEmpty()) {
+                        "Because you listen to ${seedArtists.take(2).joinToString(" & ")}"
+                    } else {
+                        "Popular albums & picks tailored to your vibe"
+                    }
+                    _personalizedSubtitle.value = label
+                    runCatching {
+                        repository.fetchPersonalizedSuggestions(
+                            seedArtists = seedArtists,
+                            seedGenres = seedGenres,
+                            excludeIds = excludeIds
+                        )
+                    }.onSuccess { (songs, albums) ->
+                        if (songs.isNotEmpty()) {
+                            _rawPersonalizedSongs.value = songs
+                        }
+                        if (albums.isNotEmpty()) {
+                            _rawPersonalizedAlbums.value = albums
+                        }
+                    }
+                }
+        }
+    }
+
+    fun checkRemoteUpdate(customUrl: String? = null) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val url = customUrl?.takeIf { it.isNotBlank() }
+                ?: preferences.getUpdateConfigOnce().remoteManifestUrl
+            val remote = NetworkModule.fetchRemoteUpdateManifest(url)
+            if (remote != null) {
+                _remoteUpdateBanner.value = remote
+            }
+        }
+    }
+
+    fun saveAdminUpdateConfig(config: AppUpdateConfig) {
+        viewModelScope.launch {
+            preferences.saveUpdateConfig(config)
+            if (config.isUpdateActive) {
+                _updateDismissed.value = false
+                showMessage("Update card active — will popup on launch & now")
+            } else {
+                showMessage("Update settings saved (Card hidden)")
+            }
+        }
+    }
+
+    fun previewUpdateCard() {
+        _updateDismissed.value = false
+    }
+
+    fun dismissUpdateCard() {
+        _updateDismissed.value = true
+    }
+
+    fun addTrackToFlashCards(track: Track) {
+        viewModelScope.launch {
+            val current = customFlashCardTracks.value
+            if (current.any { it.id == track.id }) {
+                showMessage("\"${track.title}\" is already on your Home Cards")
+                return@launch
+            }
+            val updated = (listOf(track) + current).distinctBy { it.id }.take(15)
+            preferences.saveCustomFlashCardTracks(updated)
+            showMessage("Added \"${track.title}\" to Home Cards")
+        }
+    }
+
+    fun removeTrackFromFlashCards(trackId: String) {
+        viewModelScope.launch {
+            val updated = customFlashCardTracks.value.filterNot { it.id == trackId }
+            preferences.saveCustomFlashCardTracks(updated)
+            showMessage("Removed song from Home Cards")
+        }
+    }
+
+    fun moveFlashCardTrack(fromIndex: Int, toIndex: Int) {
+        val current = customFlashCardTracks.value.toMutableList()
+        if (fromIndex !in current.indices || toIndex !in current.indices || fromIndex == toIndex) return
+        val item = current.removeAt(fromIndex)
+        current.add(toIndex, item)
+        viewModelScope.launch {
+            preferences.saveCustomFlashCardTracks(current)
+        }
+    }
+
+    fun clearCustomFlashCards() {
+        viewModelScope.launch {
+            preferences.saveCustomFlashCardTracks(emptyList())
+            showMessage("Home Cards restored to Trending & New Hits")
+        }
     }
 
     fun loadHomeDiscovery(mood: String = _selectedMood.value) {
@@ -286,20 +475,46 @@ class AmusicViewModel(
                     )
                 }
             )
-            if (_rawNewReleases.value.isEmpty()) {
-                val releases = repository.fetchBollywoodNewReleases()
-                if (releases.isNotEmpty()) {
-                    _rawNewReleases.value = releases
-                }
-            }
-            if (_rawTrendingSongs.value.isEmpty()) {
-                val trending = repository.fetchTrendingSongs()
+        }
+        if (_rawTrendingSongs.value.isEmpty()) {
+            viewModelScope.launch {
+                val trending = runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
                 if (trending.isNotEmpty()) {
                     _rawTrendingSongs.value = trending
                 }
             }
-            if (_curatedPlaylists.value.all { it.tracks.isEmpty() }) {
-                _curatedPlaylists.value = repository.loadCuratedPlaylistsWithArt()
+        }
+        if (_rawNewReleases.value.isEmpty()) {
+            viewModelScope.launch {
+                delay(250L)
+                val releases = runCatching { repository.fetchBollywoodNewReleases() }.getOrDefault(emptyList())
+                if (releases.isNotEmpty()) {
+                    _rawNewReleases.value = releases
+                }
+            }
+        }
+        if (_curatedPlaylists.value.all { it.tracks.isEmpty() }) {
+            viewModelScope.launch {
+                delay(500L)
+                val loaded = runCatching { repository.loadCuratedPlaylistsWithArt() }.getOrNull() ?: return@launch
+                _curatedPlaylists.update { current ->
+                    val byId = current.associateBy { it.id }
+                    loaded.map { item ->
+                        val existing = byId[item.id]
+                        if (existing != null && existing.tracks.isNotEmpty()) existing else item
+                    }
+                }
+            }
+        }
+    }
+
+    fun ensureCuratedPlaylistLoaded(curatedId: String) {
+        val current = _curatedPlaylists.value.firstOrNull { it.id == curatedId } ?: return
+        if (current.tracks.isNotEmpty()) return
+        viewModelScope.launch {
+            val loaded = repository.fetchCuratedPlaylistById(curatedId) ?: return@launch
+            _curatedPlaylists.update { list ->
+                list.map { if (it.id == curatedId) loaded else it }
             }
         }
     }
@@ -447,7 +662,7 @@ class AmusicViewModel(
     // Listen Together Room controls
     fun createListenTogetherRoom(username: String) {
         val cleanName = username.trim().ifBlank { "AyushListener" }
-        val code = "AMU-${(1000..9999).random()}"
+        val code = "ARY-${(1000..9999).random()}"
         _listenTogetherRoom.value = ListenTogetherRoom(
             roomCode = code,
             username = cleanName,
@@ -745,7 +960,7 @@ class AmusicViewModel(
 
     fun saveQueueAsPlaylist(name: String, tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        val cleanName = name.trim().ifBlank { "Amusic Queue Mix" }
+        val cleanName = name.trim().ifBlank { "Arythm Queue Mix" }
         viewModelScope.launch {
             val id = repository.createPlaylist(cleanName, "Saved from playing queue (${tracks.size} tracks)")
             tracks.forEach { repository.addTrackToPlaylist(id, it) }

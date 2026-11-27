@@ -203,7 +203,7 @@ fun ListenTogetherScreen(
                             OutlinedTextField(
                                 value = roomCodeInput,
                                 onValueChange = { roomCodeInput = it },
-                                placeholder = { Text("Room code (e.g. AMU-4821)") },
+                                placeholder = { Text("Room code (e.g. ARY-4821)") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
