@@ -31,6 +31,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +42,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
@@ -61,6 +64,8 @@ data class PlayerUiState(
     val isLoadingVideo: Boolean = false,
     val sleepTimerRemainingSec: Int = 0,
     val activeSleepTimer: SleepTimerOption = SleepTimerOption.OFF,
+    val isSparkingFlow: Boolean = false,
+    val flowVibeLabel: String = "Auto Match",
     val errorMessage: String? = null
 )
 
@@ -490,11 +495,9 @@ class PlaybackController(
             controller.repeatMode = _state.value.repeatMode.toPlayerRepeatMode()
             controller.setMediaItems(mediaItems, startIndex, 0L)
             controller.prepare()
+            controller.play()
             if (_state.value.contentMode == PlayerContentMode.VIDEO) {
-                controller.pause()
                 resolveYouTubeForCurrentTrack()
-            } else {
-                controller.play()
             }
             scheduleSessionSave()
 
@@ -580,6 +583,10 @@ class PlaybackController(
         }
     }
 
+    fun setFlowState(sparking: Boolean, vibeLabel: String = _state.value.flowVibeLabel) {
+        _state.update { it.copy(isSparkingFlow = sparking, flowVibeLabel = vibeLabel) }
+    }
+
     fun refreshYouTubeVideo() {
         resolveYouTubeForCurrentTrack(forceRefresh = true)
     }
@@ -599,12 +606,19 @@ class PlaybackController(
 
     private fun resolveYouTubeForCurrentTrack(forceRefresh: Boolean = false) {
         val track = _state.value.currentTrack ?: return
-        if (!forceRefresh && !track.youtubeVideoId.isNullOrBlank()) {
-            val existing = _state.value.videoCandidates.ifEmpty { listOf(track.youtubeVideoId) }
+        val hasExistingYt = !track.youtubeVideoId.isNullOrBlank()
+        val hasExistingDirect = !track.videoUrl.isNullOrBlank()
+        if (!forceRefresh && (hasExistingYt || hasExistingDirect)) {
+            val existingCandidates = if (!track.youtubeVideoId.isNullOrBlank()) {
+                _state.value.videoCandidates.ifEmpty { listOf(track.youtubeVideoId) }
+            } else {
+                _state.value.videoCandidates
+            }
             _state.update {
                 it.copy(
                     activeYouTubeVideoId = track.youtubeVideoId,
-                    videoCandidates = existing,
+                    videoCandidates = existingCandidates,
+                    activeVideoUrl = track.videoUrl,
                     isLoadingVideo = false
                 )
             }
@@ -613,10 +627,20 @@ class PlaybackController(
         videoLookupJob?.cancel()
         videoLookupJob = scope.launch {
             _state.update { it.copy(isLoadingVideo = true) }
-            val candidates = repository.findCandidateVideoIds(track)
+            val (candidates, directUrl) = withContext(Dispatchers.IO) {
+                coroutineScope {
+                    val ytDeferred = async { runCatching { repository.findCandidateVideoIds(track) }.getOrDefault(emptyList()) }
+                    val mvDeferred = async { runCatching { repository.findMusicVideoUrl(track) }.getOrNull() }
+                    ytDeferred.await() to mvDeferred.await()
+                }
+            }
             val ytId = candidates.firstOrNull()
+            val resolvedDirectUrl = directUrl ?: track.videoUrl
             if (_state.value.currentTrack?.id == track.id) {
-                val updatedTrack = if (!ytId.isNullOrBlank()) track.copy(youtubeVideoId = ytId) else track
+                val updatedTrack = track.copy(
+                    youtubeVideoId = ytId ?: track.youtubeVideoId,
+                    videoUrl = resolvedDirectUrl
+                )
                 val updatedQueue = _state.value.queue.map { if (it.id == track.id) updatedTrack else it }
                 _state.update {
                     it.copy(
@@ -624,6 +648,7 @@ class PlaybackController(
                         queue = updatedQueue,
                         activeYouTubeVideoId = ytId,
                         videoCandidates = candidates,
+                        activeVideoUrl = resolvedDirectUrl,
                         isLoadingVideo = false
                     )
                 }
@@ -924,7 +949,7 @@ class PlaybackController(
             shuffleEnabled = current.shuffleEnabled,
             contentModeName = current.contentMode.name
         )
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             preferences.savePlaybackSession(session)
         }
     }
@@ -932,7 +957,7 @@ class PlaybackController(
     private fun scheduleSessionSave() {
         saveSessionJob?.cancel()
         saveSessionJob = scope.launch {
-            delay(350L)
+            delay(400L)
             val current = _state.value
             val livePos = mediaController?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
             lastSavedPositionMs = livePos
@@ -943,7 +968,9 @@ class PlaybackController(
                 shuffleEnabled = current.shuffleEnabled,
                 contentModeName = current.contentMode.name
             )
-            preferences.savePlaybackSession(session)
+            withContext(Dispatchers.IO) {
+                preferences.savePlaybackSession(session)
+            }
         }
     }
 
@@ -967,7 +994,7 @@ class PlaybackController(
                             shuffleEnabled = current.shuffleEnabled,
                             contentModeName = current.contentMode.name
                         )
-                        launch { preferences.savePlaybackSession(session) }
+                        launch(Dispatchers.IO) { preferences.savePlaybackSession(session) }
                     }
                 }
                 delay(400L)
@@ -996,7 +1023,7 @@ class PlaybackController(
         val track = _state.value.currentTrack ?: return
         if (track.id == lastRecordedTrackId) return
         lastRecordedTrackId = track.id
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             repository.recordPlay(track)
         }
     }

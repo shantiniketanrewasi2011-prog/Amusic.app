@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -48,8 +49,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.model.AlbumCollection
 import com.example.model.MoodReadingResult
 import com.example.model.Track
+import com.example.ui.components.AlbumCardHorizontal
 import com.example.ui.components.TrackCardHorizontal
 import com.example.ui.components.TrackListItem
 import com.example.ui.viewmodel.MoodUiState
@@ -77,6 +80,7 @@ fun AiHubScreen(
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
     onAnalyzeCurrentSongDna: (Track) -> Unit,
+    onOpenAlbum: (AlbumCollection) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var moodPrompt by rememberSaveable { mutableStateOf("") }
@@ -84,6 +88,7 @@ fun AiHubScreen(
     LazyColumn(
         modifier = modifier
             .fillMaxSize()
+            .statusBarsPadding()
             .testTag("ai_hub_screen"),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 180.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -238,7 +243,7 @@ fun AiHubScreen(
                             CircularProgressIndicator()
                             Spacer(modifier = Modifier.height(12.dp))
                             Text(
-                                text = "TinyFish AI is reading your mood & matching Bollywood tracks…",
+                                text = "TinyFish AI is reading your mood & matching songs & albums…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -334,6 +339,25 @@ fun AiHubScreen(
                 }
 
                 // Playable Cards Carousel
+                if (res.albums.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Matching Albums",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(res.albums, key = { "mood_album_${it.id}" }) { album ->
+                                AlbumCardHorizontal(
+                                    album = album,
+                                    onClick = { onOpenAlbum(album) }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                    }
+                }
+
                 if (res.tracks.isNotEmpty()) {
                     item {
                         Text(
@@ -346,7 +370,8 @@ fun AiHubScreen(
                                 TrackCardHorizontal(
                                     track = track,
                                     isCurrentTrack = track.id == currentTrackId,
-                                    onClick = { onPlayTrack(track, res.tracks) }
+                                    onClick = { onPlayTrack(track, res.tracks) },
+                                    onMoreClick = { onOpenTrackOptions(track) }
                                 )
                             }
                         }

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -209,8 +210,11 @@ class AmusicViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _personalizedSubtitle = MutableStateFlow("Personalized mixes & albums for you")
+    private val _personalizedSubtitle = MutableStateFlow("TinyFish AI · Tailored mixes & albums as you listen")
     val personalizedSubtitle: StateFlow<String> = _personalizedSubtitle.asStateFlow()
+
+    private val _autoTasteBadge = MutableStateFlow("TinyFish AI Mix")
+    val autoTasteBadge: StateFlow<String> = _autoTasteBadge.asStateFlow()
 
     val favorites: StateFlow<List<Track>> = repository.favoritesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -223,6 +227,62 @@ class AmusicViewModel(
 
     val recentHistory: StateFlow<List<Track>> = repository.recentHistoryFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val savedAlbums: StateFlow<List<AlbumCollection>> = combine(
+        preferences.savedAlbumsFlow,
+        favoriteIds,
+        downloadedIds
+    ) { albums, favs, dls ->
+        albums.map { album ->
+            album.copy(
+                tracks = album.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val libraryAlbums: StateFlow<List<AlbumCollection>> = combine(
+        savedAlbums,
+        personalizedAlbums,
+        favorites,
+        downloads,
+        recentHistory
+    ) { saved, personalized, favs, dls, history ->
+        val favIdSet = favs.map { it.id }.toSet()
+        val dlIdSet = dls.map { it.id }.toSet()
+        val userTrackGroups = (favs + dls + history)
+            .distinctBy { it.id }
+            .filter { it.album.isNotBlank() && !it.album.equals("Bollywood", ignoreCase = true) }
+            .groupBy { it.album.trim() }
+            .entries
+            .sortedByDescending { it.value.size }
+            .take(18)
+            .map { (albumTitle, rawTracks) ->
+                val tracks = rawTracks.map {
+                    it.copy(isFavorite = it.id in favIdSet, isDownloaded = it.id in dlIdSet)
+                }
+                val lead = tracks.first()
+                AlbumCollection(
+                    id = "lib_album_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                    title = albumTitle,
+                    artist = lead.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Various Artists" },
+                    artworkUrl = tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                    subtitle = if (tracks.size > 1) "${tracks.size} songs · Album" else "Single · Album",
+                    tracks = tracks
+                )
+            }
+
+        val enrichedPersonalized = personalized.map { album ->
+            album.copy(
+                tracks = album.tracks.map {
+                    it.copy(isFavorite = it.id in favIdSet, isDownloaded = it.id in dlIdSet)
+                }
+            )
+        }
+
+        (saved + userTrackGroups + enrichedPersonalized)
+            .distinctBy { it.title.trim().lowercase() }
+            .take(36)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<Playlist>> = repository.playlistsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -297,6 +357,19 @@ class AmusicViewModel(
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FeedUiState.Success(emptyList()))
 
+    private val _rawSearchAlbums = MutableStateFlow<List<AlbumCollection>>(emptyList())
+    val searchAlbums: StateFlow<List<AlbumCollection>> = combine(
+        _rawSearchAlbums,
+        favoriteIds,
+        downloadedIds
+    ) { albums, favs, dls ->
+        albums.map { alb ->
+            alb.copy(
+                tracks = alb.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
 
@@ -318,9 +391,13 @@ class AmusicViewModel(
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _homeRefreshNonce = MutableStateFlow(0)
+
     private var searchJob: Job? = null
     private var translationJob: Job? = null
+    private var flowSparkJob: Job? = null
     private var lastLyricsTrackId: String? = null
+    private var lastFlowSparkedTrackId: String? = null
 
     init {
         loadHomeDiscovery()
@@ -365,49 +442,65 @@ class AmusicViewModel(
                 }
         }
         viewModelScope.launch {
-            combine(recentHistory, favorites) { history, favs ->
-                val combined = (history.take(25) + favs.take(15))
-                val topArtists = combined
-                    .mapNotNull { it.artist.split(",").firstOrNull()?.trim() }
-                    .filter { it.isNotBlank() && !it.equals("Bollywood Artist", ignoreCase = true) }
-                    .groupingBy { it }
-                    .eachCount()
-                    .entries
-                    .sortedByDescending { it.value }
-                    .map { it.key }
-                    .take(3)
-                val topGenres = combined
-                    .map { it.genre.trim() }
-                    .filter { it.isNotBlank() }
-                    .groupingBy { it }
-                    .eachCount()
-                    .entries
-                    .sortedByDescending { it.value }
-                    .map { it.key }
-                    .take(2)
-                Triple(topArtists, topGenres, history.take(10).map { it.id }.toSet())
+            val currentTrackFlow = playerState
+                .map { it.currentTrack }
+                .distinctUntilChanged { a, b -> a?.id == b?.id }
+
+            combine(currentTrackFlow, recentHistory, favorites, _homeRefreshNonce) { currentTrack, history, favs, nonce ->
+                listOf(currentTrack, history, favs, nonce)
             }
-                .distinctUntilChanged { a, b -> a.first == b.first && a.second == b.second }
-                .collect { (seedArtists, seedGenres, excludeIds) ->
-                    delay(750L)
-                    val label = if (seedArtists.isNotEmpty()) {
-                        "Because you listen to ${seedArtists.take(2).joinToString(" & ")}"
-                    } else {
-                        "Popular albums & picks tailored to your vibe"
+                .distinctUntilChanged { old, new ->
+                    val oldTrack = old[0] as Track?
+                    val newTrack = new[0] as Track?
+                    @Suppress("UNCHECKED_CAST")
+                    val oldHist = (old[1] as List<Track>).take(4).map { it.id }
+                    @Suppress("UNCHECKED_CAST")
+                    val newHist = (new[1] as List<Track>).take(4).map { it.id }
+                    @Suppress("UNCHECKED_CAST")
+                    val oldFav = (old[2] as List<Track>).take(4).map { it.id }
+                    @Suppress("UNCHECKED_CAST")
+                    val newFav = (new[2] as List<Track>).take(4).map { it.id }
+                    oldTrack?.id == newTrack?.id && oldHist == newHist && oldFav == newFav && old[3] == new[3]
+                }
+                .collectLatest { values ->
+                    val currentTrack = values[0] as Track?
+                    @Suppress("UNCHECKED_CAST")
+                    val history = values[1] as List<Track>
+                    @Suppress("UNCHECKED_CAST")
+                    val favs = values[2] as List<Track>
+                    val nonce = values[3] as Int
+                    delay(550L)
+                    val excludeIds = buildSet {
+                        currentTrack?.id?.let { add(it) }
+                        history.take(10).forEach { add(it.id) }
                     }
-                    _personalizedSubtitle.value = label
-                    runCatching {
-                        repository.fetchPersonalizedSuggestions(
-                            seedArtists = seedArtists,
-                            seedGenres = seedGenres,
-                            excludeIds = excludeIds
+                    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                    val rec = runCatching {
+                        aiService.suggestSimilarMusicAuto(
+                            currentTrack = currentTrack,
+                            recentHistory = history,
+                            favorites = favs,
+                            hourOfDay = hour,
+                            refreshSalt = nonce
                         )
-                    }.onSuccess { (songs, albums) ->
-                        if (songs.isNotEmpty()) {
-                            _rawPersonalizedSongs.value = songs
-                        }
-                        if (albums.isNotEmpty()) {
-                            _rawPersonalizedAlbums.value = albums
+                    }.getOrNull()
+
+                    if (rec != null) {
+                        _personalizedSubtitle.value = rec.subtitle
+                        _autoTasteBadge.value = rec.tasteProfileLabel
+                        runCatching {
+                            repository.fetchPersonalizedFromAiQueries(
+                                songQueries = rec.songQueries,
+                                albumQueries = rec.albumQueries,
+                                excludeIds = excludeIds
+                            )
+                        }.onSuccess { (songs, albums) ->
+                            if (songs.isNotEmpty()) {
+                                _rawPersonalizedSongs.value = songs
+                            }
+                            if (albums.isNotEmpty()) {
+                                _rawPersonalizedAlbums.value = albums
+                            }
                         }
                     }
                 }
@@ -420,6 +513,16 @@ class AmusicViewModel(
                     _rawSimilarShelves.value = shelves
                 }
             }
+        }
+    }
+
+    fun toggleSaveAlbum(album: AlbumCollection) {
+        viewModelScope.launch {
+            val saved = preferences.toggleSaveAlbum(album)
+            showMessage(
+                if (saved) "Saved album \"${album.title}\" to Your Library"
+                else "Removed \"${album.title}\" from Saved Albums"
+            )
         }
     }
 
@@ -526,7 +629,13 @@ class AmusicViewModel(
         }
     }
 
-    fun loadHomeDiscovery(mood: String = _selectedMood.value) {
+    fun refreshHomeDiscovery() {
+        repository.bumpDiscoveryGeneration()
+        _homeRefreshNonce.update { it + 1 }
+        loadHomeDiscovery(_selectedMood.value, forceRefresh = true)
+    }
+
+    fun loadHomeDiscovery(mood: String = _selectedMood.value, forceRefresh: Boolean = false) {
         _selectedMood.value = mood
         viewModelScope.launch {
             _rawMoodFeed.value = FeedUiState.Loading
@@ -540,7 +649,7 @@ class AmusicViewModel(
                 }
             )
         }
-        if (_rawTrendingSongs.value.isEmpty()) {
+        if (forceRefresh || _rawTrendingSongs.value.isEmpty()) {
             viewModelScope.launch {
                 val trending = runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
                 if (trending.isNotEmpty()) {
@@ -548,9 +657,9 @@ class AmusicViewModel(
                 }
             }
         }
-        if (_rawNewReleases.value.isEmpty()) {
+        if (forceRefresh || _rawNewReleases.value.isEmpty()) {
             viewModelScope.launch {
-                delay(250L)
+                if (!forceRefresh) delay(250L)
                 val releases = runCatching { repository.fetchBollywoodNewReleases() }.getOrDefault(emptyList())
                 if (releases.isNotEmpty()) {
                     _rawNewReleases.value = releases
@@ -600,12 +709,13 @@ class AmusicViewModel(
                     hourOfDay = hour
                 )
                 val resolvedTracks = repository.fetchTracksForQueries(reading.searchQueries)
+                val resolvedAlbums = repository.searchAlbums(userMoodPrompt.ifBlank { reading.detectedMood })
                 val favs = favoriteIds.value
                 val dls = downloadedIds.value
                 val enriched = resolvedTracks.map {
                     it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls)
                 }
-                _moodUiState.value = MoodUiState.Success(reading.copy(tracks = enriched))
+                _moodUiState.value = MoodUiState.Success(reading.copy(tracks = enriched, albums = resolvedAlbums))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -789,6 +899,8 @@ class AmusicViewModel(
     private suspend fun executeSearch(query: String) {
         _rawSearchState.value = FeedUiState.Loading
         val result = repository.searchTracks(query, settings.value.catalogProvider)
+        val albums = runCatching { repository.searchAlbums(query) }.getOrDefault(emptyList())
+        _rawSearchAlbums.value = albums
         result.fold(
             onSuccess = { tracks -> _rawSearchState.value = FeedUiState.Success(tracks) },
             onFailure = { err ->
@@ -838,10 +950,75 @@ class AmusicViewModel(
     fun setPlayerContentMode(mode: PlayerContentMode) {
         playbackController.setContentMode(mode)
         if (mode == PlayerContentMode.MUSIC_FLOW) {
-            playerState.value.currentTrack?.let { current ->
-                if (playerState.value.queue.size <= 2) {
-                    startAiRadio(current)
+            val snapshot = playerState.value
+            val current = snapshot.currentTrack
+            if (current != null) {
+                if (!snapshot.isPlaying && !snapshot.isBuffering) {
+                    playbackController.togglePlayPause()
                 }
+                val remaining = (snapshot.queue.size - 1 - snapshot.currentIndex).coerceAtLeast(0)
+                if (remaining < 5 || lastFlowSparkedTrackId != current.id) {
+                    sparkMusicFlow(current, snapshot.flowVibeLabel)
+                }
+            } else {
+                val starter = personalizedSongs.value.firstOrNull()
+                    ?: trendingSongs.value.firstOrNull()
+                if (starter != null) {
+                    playbackController.playTrack(starter, listOf(starter))
+                    sparkMusicFlow(starter, snapshot.flowVibeLabel)
+                }
+            }
+        }
+    }
+
+    fun sparkMusicFlow(seedTrack: Track, vibeTag: String? = null) {
+        val activeVibe = vibeTag?.takeIf { it.isNotBlank() } ?: playerState.value.flowVibeLabel.ifBlank { "Auto Match" }
+        lastFlowSparkedTrackId = seedTrack.id
+        flowSparkJob?.cancel()
+        flowSparkJob = viewModelScope.launch {
+            playbackController.setFlowState(sparking = true, vibeLabel = activeVibe)
+            try {
+                val queries = aiService.generateFlowQueries(seedTrack, activeVibe)
+                val primaryDeferred = async { repository.fetchTracksForQueries(queries) }
+                val relatedDeferred = async {
+                    repository.fetchRelatedTracks(seedTrack = seedTrack, limit = 12)
+                }
+                val primaryTracks = primaryDeferred.await()
+                    .filter { it.id != seedTrack.id }
+                    .distinctBy { it.id }
+                val relatedTracks = relatedDeferred.await()
+                    .filter { it.id != seedTrack.id }
+                    .distinctBy { it.id }
+                val tracks = (primaryTracks + relatedTracks).distinctBy { it.id }.take(15)
+                if (tracks.isNotEmpty()) {
+                    if (playerState.value.currentTrack?.id == seedTrack.id) {
+                        playbackController.replaceUpcomingQueue(tracks)
+                    } else {
+                        playbackController.playTrack(seedTrack, listOf(seedTrack) + tracks)
+                    }
+                    if (!playerState.value.isPlaying && !playerState.value.isBuffering) {
+                        playbackController.togglePlayPause()
+                    }
+                    showMessage("Music Flow synced · $activeVibe (${tracks.size} songs)")
+                } else {
+                    val fallback = repository.fetchTrendingSongs().filter { it.id != seedTrack.id }.take(10)
+                    if (fallback.isNotEmpty()) {
+                        playbackController.replaceUpcomingQueue(fallback)
+                        showMessage("Music Flow queued ${fallback.size} matching songs")
+                    } else {
+                        showMessage("Keeping your current Music Flow active")
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val fallback = repository.fetchRelatedTracks(seedTrack, limit = 10)
+                if (fallback.isNotEmpty()) {
+                    playbackController.replaceUpcomingQueue(fallback)
+                    showMessage("Music Flow queued ${fallback.size} matching songs")
+                }
+            } finally {
+                playbackController.setFlowState(sparking = false, vibeLabel = activeVibe)
             }
         }
     }

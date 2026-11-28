@@ -33,10 +33,11 @@ class AmusicApplication : Application(), ImageLoaderFactory {
             .okHttpClient { NetworkModule.okHttpClient }
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
+            .respectCacheHeaders(false)
             .crossfade(false)
             .memoryCache {
                 MemoryCache.Builder(this)
-                    .maxSizePercent(0.16)
+                    .maxSizePercent(0.22)
                     .build()
             }
             .diskCache {

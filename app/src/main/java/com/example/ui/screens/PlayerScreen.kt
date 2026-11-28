@@ -11,6 +11,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn as Media3OptIn
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
@@ -25,6 +26,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,6 +49,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +66,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DragHandle
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -105,29 +109,43 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import com.example.model.PlayerContentMode
 import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
@@ -137,7 +155,7 @@ import com.example.model.TrackSource
 import com.example.player.PlayerUiState
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.EqualizerBars
-import com.example.ui.components.ScallopedCircleShape
+import com.example.ui.components.RotatingScallopedPlayButton
 import com.example.ui.components.formatDurationMs
 import com.example.ui.components.formatDurationSec
 import com.example.ui.viewmodel.LyricsTranslationUiState
@@ -159,6 +177,8 @@ fun PlayerScreen(
     isFavorite: Boolean,
     isDownloaded: Boolean,
     isDownloading: Boolean,
+    downloadedIds: Set<String> = emptySet(),
+    downloadingIds: Set<String> = emptySet(),
     showLyrics: Boolean,
     ambientMode: Boolean,
     onSetShowLyrics: (Boolean) -> Unit,
@@ -174,6 +194,7 @@ fun PlayerScreen(
     onRefreshYouTubeVideo: () -> Unit,
     onTryNextVideoCandidate: () -> Unit = {},
     onStartAiRadio: (Track) -> Unit,
+    onSparkFlowWithVibe: (Track, String?) -> Unit = { t, _ -> onStartAiRadio(t) },
     onOpenSongDna: (Track) -> Unit,
     onOpenOptions: (Track) -> Unit,
     onShareTrack: (Track) -> Unit,
@@ -182,6 +203,7 @@ fun PlayerScreen(
     onDownloadTrack: (Track) -> Unit,
     onOpenEqualizer: () -> Unit,
     onOpenTempoPitch: () -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit = {},
     onSelectSleepTimer: (SleepTimerOption) -> Unit,
     onJumpToQueueIndex: (Int) -> Unit,
     onRemoveQueueIndex: (Int) -> Unit,
@@ -369,7 +391,8 @@ fun PlayerScreen(
                             onTryNextVideoCandidate = onTryNextVideoCandidate,
                             onEnterFullscreenVideo = { isVideoFullscreen = true },
                             onSwitchToSong = { onSelectContentMode(PlayerContentMode.SONG) },
-                            onSparkFlow = { onStartAiRadio(track) }
+                            onSkipNext = onSkipNext,
+                            onSparkFlow = { vibe -> onSparkFlowWithVibe(track, vibe) }
                         )
                     }
 
@@ -801,7 +824,8 @@ fun PlayerScreen(
                         onTryNextVideoCandidate = onTryNextVideoCandidate,
                         onEnterFullscreenVideo = { isVideoFullscreen = true },
                         onSwitchToSong = { onSelectContentMode(PlayerContentMode.SONG) },
-                        onSparkFlow = { onStartAiRadio(track) }
+                        onSkipNext = onSkipNext,
+                        onSparkFlow = { vibe -> onSparkFlowWithVibe(track, vibe) }
                     )
                 }
 
@@ -899,50 +923,20 @@ fun PlayerScreen(
                         )
                     }
 
-                    val playerSpinAngle = if (playerState.isPlaying) {
-                        val infiniteTransition = rememberInfiniteTransition(label = "player_spin")
-                        val angle by infiniteTransition.animateFloat(
-                            initialValue = 0f,
-                            targetValue = 360f,
-                            animationSpec = infiniteRepeatable(
-                                animation = tween(durationMillis = 8000, easing = LinearEasing),
-                                repeatMode = RepeatMode.Restart
-                            ),
-                            label = "player_angle"
-                        )
-                        angle
-                    } else {
-                        0f
-                    }
-
-                    Surface(
-                        shape = ScallopedCircleShape(),
-                        color = MaterialTheme.colorScheme.primary,
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .size(76.dp)
-                            .rotate(playerSpinAngle)
-                            .clip(ScallopedCircleShape())
-                            .clickable(onClick = onTogglePlayPause)
-                            .testTag("player_play_pause_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (playerState.isBuffering) {
-                                CircularProgressIndicator(
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                    tint = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-                        }
-                    }
+                    RotatingScallopedPlayButton(
+                        isPlaying = playerState.isPlaying,
+                        isBuffering = playerState.isBuffering,
+                        playIcon = Icons.Filled.PlayArrow,
+                        pauseIcon = Icons.Filled.Pause,
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                        size = 76.dp,
+                        iconSize = 36.dp,
+                        onClick = onTogglePlayPause,
+                        testTag = "player_play_pause_btn",
+                        lobes = 10,
+                        rotationDurationMs = 8000
+                    )
 
                     IconButton(
                         onClick = onSkipNext,
@@ -1128,6 +1122,7 @@ fun PlayerScreen(
                 onSkipPrevious = onSkipPrevious,
                 onSkipNext = onSkipNext,
                 onSeekTo = onSeekTo,
+                onSetPlaybackSpeed = onSetPlaybackSpeed,
                 onRefreshVideo = onRefreshYouTubeVideo,
                 onTryNextVideoCandidate = onTryNextVideoCandidate,
                 onExitFullscreen = { isVideoFullscreen = false }
@@ -1266,95 +1261,223 @@ fun PlayerScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                Text(
-                    text = "Continue Playing · Next in Queue",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Next in Queue",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Hold & drag to reorder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+
+                val queueListState = rememberLazyListState()
+                val hapticFeedback = LocalHapticFeedback.current
+                val currentQueueState by rememberUpdatedState(playerState.queue)
+                var draggedIndex by remember { mutableStateOf<Int?>(null) }
+                var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
                 LazyColumn(
+                    state = queueListState,
                     verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.height(320.dp)
+                    modifier = Modifier
+                        .height(340.dp)
+                        .testTag("queue_lazy_list")
                 ) {
-                    itemsIndexed(playerState.queue) { index, item ->
+                    itemsIndexed(
+                        items = playerState.queue,
+                        key = { index, item -> "q_${index}_${item.id}" }
+                    ) { index, item ->
                         val active = index == playerState.currentIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(
-                                    if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                    else Color.Transparent
-                                )
-                                .clickable { onJumpToQueueIndex(index) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ArtworkImage(
-                                artworkUrl = item.artworkUrl,
-                                contentDescription = item.title,
-                                modifier = Modifier.size(44.dp),
-                                cornerRadius = 10.dp
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${item.artist}${if (item.durationSec > 0) " · ${formatDurationSec(item.durationSec)}" else ""}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (active) {
-                                EqualizerBars(
-                                    isPlaying = playerState.isPlaying,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .size(18.dp)
+                        val isDragged = draggedIndex == index
+                        val itemDownloading = item.id in downloadingIds
+                        val itemDownloaded = item.isDownloaded || item.id in downloadedIds
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = when {
+                                isDragged -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                active -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.36f)
+                                else -> MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.6f)
+                            },
+                            border = if (isDragged || active) {
+                                BorderStroke(
+                                    1.dp,
+                                    MaterialTheme.colorScheme.primary.copy(alpha = if (isDragged) 0.85f else 0.4f)
                                 )
                             } else {
-                                if (index > 0) {
-                                    IconButton(
-                                        onClick = { onMoveQueueItem(index, index - 1) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ArrowUpward,
-                                            contentDescription = "Move up in queue",
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .zIndex(if (isDragged) 2f else 0f)
+                                .graphicsLayer {
+                                    if (isDragged) {
+                                        translationY = dragDeltaY
+                                        scaleX = 1.02f
+                                        scaleY = 1.02f
                                     }
                                 }
-                                if (index < playerState.queue.lastIndex) {
+                                .pointerInput(index, playerState.queue.size) {
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            draggedIndex = index
+                                            dragDeltaY = 0f
+                                        },
+                                        onDragEnd = {
+                                            draggedIndex = null
+                                            dragDeltaY = 0f
+                                        },
+                                        onDragCancel = {
+                                            draggedIndex = null
+                                            dragDeltaY = 0f
+                                        },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            val fromIdx = draggedIndex ?: return@detectDragGesturesAfterLongPress
+                                            dragDeltaY += dragAmount.y
+                                            val visibleItems = queueListState.layoutInfo.visibleItemsInfo
+                                            val currentInfo = visibleItems.firstOrNull { it.index == fromIdx }
+                                                ?: return@detectDragGesturesAfterLongPress
+                                            val draggedCenter = currentInfo.offset + currentInfo.size / 2f + dragDeltaY
+
+                                            val targetInfo = visibleItems.firstOrNull { info ->
+                                                info.index != fromIdx &&
+                                                    draggedCenter >= info.offset &&
+                                                    draggedCenter <= info.offset + info.size
+                                            }
+                                            if (targetInfo != null && targetInfo.index in currentQueueState.indices) {
+                                                val toIdx = targetInfo.index
+                                                val offsetShift = currentInfo.offset - targetInfo.offset
+                                                onMoveQueueItem(fromIdx, toIdx)
+                                                draggedIndex = toIdx
+                                                dragDeltaY += offsetShift
+                                                hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
+                                        }
+                                    )
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onJumpToQueueIndex(index) }
+                                .testTag("queue_item_${index}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 8.dp, end = 4.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.DragHandle,
+                                    contentDescription = "Hold and drag to reorder",
+                                    tint = if (isDragged) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(20.dp)
+                                )
+                                ArtworkImage(
+                                    artworkUrl = item.artworkUrl,
+                                    contentDescription = item.title,
+                                    modifier = Modifier.size(44.dp),
+                                    cornerRadius = 10.dp,
+                                    maxSizePx = 160
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.artist}${if (item.durationSec > 0) " · ${formatDurationSec(item.durationSec)}" else ""}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (active) {
+                                    EqualizerBars(
+                                        isPlaying = playerState.isPlaying,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(horizontal = 4.dp)
+                                            .size(16.dp)
+                                    )
+                                }
+
+                                if (item.source != TrackSource.LOCAL) {
                                     IconButton(
-                                        onClick = { onMoveQueueItem(index, index + 1) },
-                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                        onClick = { if (!itemDownloading && !itemDownloaded) onDownloadTrack(item) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("queue_download_btn_${index}")
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.ArrowDownward,
-                                            contentDescription = "Move down in queue",
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        when {
+                                            itemDownloading -> CircularProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            itemDownloaded -> Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = "Downloaded offline",
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            else -> Icon(
+                                                imageVector = Icons.Filled.Download,
+                                                contentDescription = "Download ${item.title}",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
+
                                 IconButton(
-                                    onClick = { onRemoveQueueIndex(index) },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                    onClick = {
+                                        showQueueSheet = false
+                                        onOpenOptions(item)
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("queue_more_btn_${index}")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Remove from queue"
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Options for ${item.title}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(20.dp)
                                     )
+                                }
+
+                                if (!active) {
+                                    IconButton(
+                                        onClick = { onRemoveQueueIndex(index) },
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .testTag("queue_remove_btn_${index}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Remove from queue",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1529,7 +1652,8 @@ private fun PlayerCenterStage(
     onTryNextVideoCandidate: () -> Unit,
     onEnterFullscreenVideo: () -> Unit,
     onSwitchToSong: () -> Unit,
-    onSparkFlow: () -> Unit
+    onSkipNext: () -> Unit,
+    onSparkFlow: (String?) -> Unit
 ) {
     AnimatedContent(
         targetState = if (showLyrics) "LYRICS" else playerState.contentMode.name,
@@ -1564,8 +1688,10 @@ private fun PlayerCenterStage(
                     MusicVideoStage(
                         track = track,
                         videoId = playerState.activeYouTubeVideoId,
+                        directVideoUrl = playerState.activeVideoUrl,
                         isPlaying = playerState.isPlaying,
                         isLoadingVideo = playerState.isLoadingVideo,
+                        playbackSpeed = playerState.playbackSpeed,
                         positionMsFlow = positionMsFlow,
                         compactLandscape = compactLandscape,
                         isFullscreen = false,
@@ -1582,7 +1708,10 @@ private fun PlayerCenterStage(
                     track = track,
                     nextTrack = playerState.queue.getOrNull(playerState.currentIndex + 1),
                     isPlaying = playerState.isPlaying,
+                    isSparkingFlow = playerState.isSparkingFlow,
+                    flowVibeLabel = playerState.flowVibeLabel,
                     compactLandscape = compactLandscape,
+                    onSkipNext = onSkipNext,
                     onSparkFlow = onSparkFlow
                 )
             }
@@ -1616,12 +1745,17 @@ private fun PlayerCenterStage(
 }
 
 @SuppressLint("SetJavaScriptEnabled")
+@Media3OptIn(UnstableApi::class)
 @Composable
 private fun MusicVideoStage(
     track: Track,
     videoId: String?,
+    directVideoUrl: String? = null,
     isPlaying: Boolean,
     isLoadingVideo: Boolean,
+    playbackSpeed: Float = 1.0f,
+    videoFitMode: String = "FIT",
+    videoQuality: String = "720p",
     positionMsFlow: StateFlow<Long>,
     compactLandscape: Boolean,
     isFullscreen: Boolean,
@@ -1633,9 +1767,10 @@ private fun MusicVideoStage(
     val context = LocalContext.current
     var reloadKey by remember { mutableIntStateOf(0) }
     var failedVideoId by remember(track.id, reloadKey) { mutableStateOf<String?>(null) }
-    val livePositionMs by positionMsFlow.collectAsStateWithLifecycle()
+    var webViewFailedFallback by remember(track.id, reloadKey) { mutableStateOf(false) }
 
     val validVideoId = videoId?.takeIf { it.isNotBlank() && it != failedVideoId }
+    val validDirectUrl = directVideoUrl?.takeIf { it.isNotBlank() }
     val iframeHtml = remember(validVideoId, reloadKey) {
         validVideoId?.let { id -> buildMutedSyncVideoHtml(id) }
     }
@@ -1662,16 +1797,29 @@ private fun MusicVideoStage(
             contentAlignment = Alignment.Center
         ) {
             when {
-                isLoadingVideo && validVideoId == null -> {
+                isLoadingVideo && validVideoId == null && validDirectUrl == null -> {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         CircularProgressIndicator(color = Color.White)
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
-                            text = "Loading video…",
+                            text = "Finding HD music video…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White
                         )
                     }
+                }
+
+                // Prefer direct HD MP4/M4V video stream cleanly if YouTube embed failed or is unavailable
+                validDirectUrl != null && (webViewFailedFallback || validVideoId == null) -> {
+                    NativeDirectVideoPlayer(
+                        videoUrl = validDirectUrl,
+                        isPlaying = isPlaying,
+                        playbackSpeed = playbackSpeed,
+                        positionMsFlow = positionMsFlow,
+                        videoFitMode = videoFitMode,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = onToggleFullscreen
+                    )
                 }
 
                 iframeHtml != null && validVideoId != null -> {
@@ -1689,25 +1837,31 @@ private fun MusicVideoStage(
                                     mediaPlaybackRequiresUserGesture = false
                                     loadWithOverviewMode = true
                                     useWideViewPort = true
-                                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                    mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
                                     cacheMode = WebSettings.LOAD_DEFAULT
+                                    javaScriptCanOpenWindowsAutomatically = true
+                                    databaseEnabled = true
                                 }
+                                android.webkit.CookieManager.getInstance().setAcceptCookie(true)
+                                android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                                 webChromeClient = WebChromeClient()
                             }
                         }.getOrNull()
                     }
 
                     if (webView == null) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Video view unavailable · Playing HD Audio",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color.White,
-                                textAlign = TextAlign.Center
+                        if (validDirectUrl != null) {
+                            NativeDirectVideoPlayer(
+                                videoUrl = validDirectUrl,
+                                isPlaying = isPlaying,
+                                playbackSpeed = playbackSpeed,
+                                positionMsFlow = positionMsFlow,
+                                videoFitMode = videoFitMode,
+                                isFullscreen = isFullscreen,
+                                onToggleFullscreen = onToggleFullscreen
                             )
+                        } else {
+                            VideoUnavailableAudioFallback(track = track, isPlaying = isPlaying)
                         }
                     } else {
                         var webViewDisposed by remember(webView) { mutableStateOf(false) }
@@ -1721,7 +1875,7 @@ private fun MusicVideoStage(
                                     view: WebView?,
                                     request: WebResourceRequest?
                                 ): Boolean {
-                                    return true
+                                    return false
                                 }
 
                                 override fun onRenderProcessGone(
@@ -1730,6 +1884,7 @@ private fun MusicVideoStage(
                                 ): Boolean {
                                     webViewDisposed = true
                                     failedVideoId = validVideoId
+                                    webViewFailedFallback = true
                                     return true
                                 }
                             }
@@ -1742,6 +1897,9 @@ private fun MusicVideoStage(
                                             if (!webViewDisposed && failedVideoId != validVideoId) {
                                                 failedVideoId = validVideoId
                                                 onTryNextVideoCandidate()
+                                                if (validDirectUrl != null) {
+                                                    webViewFailedFallback = true
+                                                }
                                             }
                                         }
                                     }
@@ -1775,7 +1933,7 @@ private fun MusicVideoStage(
                                     lastLoadedKey = key
                                     runCatching {
                                         view.loadDataWithBaseURL(
-                                            "https://www.youtube.com",
+                                            "https://www.youtube-nocookie.com",
                                             iframeHtml,
                                             "text/html",
                                             "utf-8",
@@ -1796,66 +1954,64 @@ private fun MusicVideoStage(
                             )
                         }
 
-                        val targetSec = (livePositionMs / 1000L).toInt().coerceAtLeast(0)
-                        LaunchedEffect(isPlaying, targetSec, validVideoId, reloadKey, webViewDisposed) {
+                        // Sync HUD fit mode, speed, and quality dynamically to WebView without recomposing
+                        LaunchedEffect(videoFitMode, playbackSpeed, videoQuality, validVideoId, reloadKey, webViewDisposed) {
                             if (webViewDisposed) return@LaunchedEffect
-                            val playingChanged = lastSyncedPlaying != isPlaying
-                            val jumped = abs(targetSec - lastSyncSec) >= 3
-                            if (playingChanged || jumped) {
-                                lastSyncedPlaying = isPlaying
-                                lastSyncSec = targetSec
-                                runCatching {
-                                    webView.evaluateJavascript(
-                                        "if (window.syncVideoState) { window.syncVideoState($isPlaying, $targetSec); }",
-                                        null
-                                    )
+                            runCatching {
+                                webView.evaluateJavascript(
+                                    "if (window.updateVideoHudOptions) { window.updateVideoHudOptions('$videoFitMode', $playbackSpeed, '$videoQuality'); }",
+                                    null
+                                )
+                            }
+                        }
+
+                        // Tight 350ms audio-video sync ticker: syncs play/pause, seeks immediately, and updates pendingSec for ready/buffered resync
+                        LaunchedEffect(isPlaying, playbackSpeed, validVideoId, reloadKey, webViewDisposed) {
+                            var lastExpectedMs = positionMsFlow.value
+                            var firstTick = true
+                            while (isActive && !webViewDisposed) {
+                                val currentAudioMs = positionMsFlow.value
+                                val targetSecFloat = (currentAudioMs / 1000.0).coerceAtLeast(0.0)
+                                val playingChanged = lastSyncedPlaying != isPlaying
+                                val jumpMs = abs(currentAudioMs - lastExpectedMs)
+                                val forceSeek = firstTick || playingChanged || jumpMs > 950L
+
+                                if (forceSeek || abs((currentAudioMs / 1000).toInt() - lastSyncSec) >= 1) {
+                                    lastSyncedPlaying = isPlaying
+                                    lastSyncSec = (currentAudioMs / 1000L).toInt().coerceAtLeast(0)
+                                    runCatching {
+                                        webView.evaluateJavascript(
+                                            "if (window.syncVideoState) { window.syncVideoState($isPlaying, $targetSecFloat, $forceSeek); }",
+                                            null
+                                        )
+                                    }
                                 }
+                                firstTick = false
+                                lastExpectedMs = if (isPlaying) {
+                                    currentAudioMs + (350f * playbackSpeed).toLong()
+                                } else {
+                                    currentAudioMs
+                                }
+                                delay(350L)
                             }
                         }
                     }
                 }
 
+                validDirectUrl != null -> {
+                    NativeDirectVideoPlayer(
+                        videoUrl = validDirectUrl,
+                        isPlaying = isPlaying,
+                        playbackSpeed = playbackSpeed,
+                        positionMsFlow = positionMsFlow,
+                        videoFitMode = videoFitMode,
+                        isFullscreen = isFullscreen,
+                        onToggleFullscreen = onToggleFullscreen
+                    )
+                }
+
                 else -> {
-                    // Clean visual motion fallback synced with app audio
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ArtworkImage(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = track.title,
-                            modifier = Modifier.fillMaxSize(),
-                            cornerRadius = 0.dp
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.56f))
-                        )
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(16.dp)
-                        ) {
-                            EqualizerBars(
-                                isPlaying = isPlaying,
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(width = 44.dp, height = 22.dp)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = "Video stream unavailable for this track",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
-                                textAlign = TextAlign.Center
-                            )
-                            Text(
-                                text = "Playing Full HD audio cleanly",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color.White.copy(alpha = 0.72f),
-                                textAlign = TextAlign.Center
-                            )
-                        }
-                    }
+                    VideoUnavailableAudioFallback(track = track, isPlaying = isPlaying)
                 }
             }
 
@@ -1873,6 +2029,7 @@ private fun MusicVideoStage(
                         IconButton(
                             onClick = {
                                 failedVideoId = null
+                                webViewFailedFallback = false
                                 reloadKey++
                                 onRefreshVideo()
                             },
@@ -1918,7 +2075,11 @@ private fun MusicVideoStage(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Video synced with app audio",
+                    text = if (validDirectUrl != null && (webViewFailedFallback || validVideoId == null)) {
+                        "HD Video synced with app audio"
+                    } else {
+                        "Video synced with app audio"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1937,6 +2098,141 @@ private fun MusicVideoStage(
     }
 }
 
+@Media3OptIn(UnstableApi::class)
+@Composable
+private fun NativeDirectVideoPlayer(
+    videoUrl: String,
+    isPlaying: Boolean,
+    playbackSpeed: Float,
+    positionMsFlow: StateFlow<Long>,
+    videoFitMode: String,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit
+) {
+    val context = LocalContext.current
+    val exoPlayer = remember(context) {
+        ExoPlayer.Builder(context).build().apply {
+            volume = 0f
+            repeatMode = Player.REPEAT_MODE_ONE
+        }
+    }
+
+    LaunchedEffect(videoUrl) {
+        exoPlayer.setMediaItem(MediaItem.fromUri(videoUrl))
+        exoPlayer.prepare()
+    }
+
+    LaunchedEffect(videoUrl, isPlaying, playbackSpeed) {
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed.coerceIn(0.5f, 2.0f), 1.0f)
+        if (isPlaying) {
+            exoPlayer.play()
+        } else {
+            exoPlayer.pause()
+        }
+        var needsInitialSeek = true
+        while (isActive) {
+            if (exoPlayer.playbackState == Player.STATE_READY) {
+                val audioPosMs = positionMsFlow.value.coerceAtLeast(0L)
+                val videoDurMs = exoPlayer.duration
+                val targetPosMs = if (videoDurMs > 0L && audioPosMs >= videoDurMs) {
+                    audioPosMs % videoDurMs
+                } else {
+                    audioPosMs
+                }
+                val drift = abs(exoPlayer.currentPosition - targetPosMs)
+                if (needsInitialSeek || drift > 850L) {
+                    exoPlayer.seekTo(targetPosMs)
+                    needsInitialSeek = false
+                }
+            }
+            delay(350L)
+        }
+    }
+
+    DisposableEffect(exoPlayer) {
+        onDispose {
+            runCatching { exoPlayer.release() }
+        }
+    }
+
+    val resizeMode = when (videoFitMode) {
+        "FILL" -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        "ZOOM" -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    player = exoPlayer
+                    this.resizeMode = resizeMode
+                    setKeepContentOnPlayerReset(true)
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) view.player = exoPlayer
+                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+        if (!isFullscreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(onClick = onToggleFullscreen)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoUnavailableAudioFallback(
+    track: Track,
+    isPlaying: Boolean
+) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        ArtworkImage(
+            artworkUrl = track.artworkUrl,
+            contentDescription = track.title,
+            modifier = Modifier.fillMaxSize(),
+            cornerRadius = 0.dp
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.56f))
+        )
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(16.dp)
+        ) {
+            EqualizerBars(
+                isPlaying = isPlaying,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(width = 44.dp, height = 22.dp)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Video stream unavailable for this track",
+                style = MaterialTheme.typography.titleSmall,
+                color = Color.White,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = "Playing Full HD audio cleanly",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color.White.copy(alpha = 0.72f),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
 @Composable
 private fun FullscreenVideoOverlay(
     track: Track,
@@ -1947,6 +2243,7 @@ private fun FullscreenVideoOverlay(
     onSkipPrevious: () -> Unit,
     onSkipNext: () -> Unit,
     onSeekTo: (Long) -> Unit,
+    onSetPlaybackSpeed: (Float) -> Unit,
     onRefreshVideo: () -> Unit,
     onTryNextVideoCandidate: () -> Unit,
     onExitFullscreen: () -> Unit
@@ -1954,20 +2251,15 @@ private fun FullscreenVideoOverlay(
     BackHandler { onExitFullscreen() }
     var showHud by remember { mutableStateOf(true) }
     var videoFitMode by remember { mutableStateOf("FIT") }
-    var videoSpeed by remember { mutableStateOf("1.0x") }
     var videoQuality by remember { mutableStateOf("720p") }
-    val currentPos by positionMsFlow.collectAsStateWithLifecycle()
 
-    val videoSpinTransition = rememberInfiniteTransition(label = "video_spin")
-    val videoSpinAngle by videoSpinTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 6000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "video_spin_angle"
-    )
+    val speedLabel = when {
+        abs(playerState.playbackSpeed - 0.75f) < 0.05f -> "0.75x"
+        abs(playerState.playbackSpeed - 1.25f) < 0.05f -> "1.25x"
+        abs(playerState.playbackSpeed - 1.5f) < 0.05f -> "1.5x"
+        abs(playerState.playbackSpeed - 2.0f) < 0.05f -> "2.0x"
+        else -> "1.0x"
+    }
 
     LaunchedEffect(showHud, playerState.isPlaying) {
         if (showHud && playerState.isPlaying) {
@@ -1986,8 +2278,12 @@ private fun FullscreenVideoOverlay(
         MusicVideoStage(
             track = track,
             videoId = playerState.activeYouTubeVideoId,
+            directVideoUrl = playerState.activeVideoUrl,
             isPlaying = playerState.isPlaying,
             isLoadingVideo = playerState.isLoadingVideo,
+            playbackSpeed = playerState.playbackSpeed,
+            videoFitMode = videoFitMode,
+            videoQuality = videoQuality,
             positionMsFlow = positionMsFlow,
             compactLandscape = false,
             isFullscreen = true,
@@ -2019,7 +2315,6 @@ private fun FullscreenVideoOverlay(
                     .windowInsetsPadding(WindowInsets.navigationBars)
                     .padding(horizontal = 20.dp, vertical = 14.dp)
             ) {
-                // Top HUD Bar matching user screenshot
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
@@ -2034,7 +2329,7 @@ private fun FullscreenVideoOverlay(
                         Surface(
                             shape = CircleShape,
                             color = Color.Black.copy(alpha = 0.55f),
-                            modifier = Modifier.size(42.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             IconButton(
                                 onClick = onExitFullscreen,
@@ -2073,7 +2368,6 @@ private fun FullscreenVideoOverlay(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Song | Video toggle pill
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = Color.Black.copy(alpha = 0.60f),
@@ -2128,18 +2422,19 @@ private fun FullscreenVideoOverlay(
                             }
                         }
 
-                        // FIT button
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Black.copy(alpha = 0.60f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier.clickable {
-                                videoFitMode = when (videoFitMode) {
-                                    "FIT" -> "FILL"
-                                    "FILL" -> "ZOOM"
-                                    else -> "FIT"
+                            modifier = Modifier
+                                .clickable {
+                                    videoFitMode = when (videoFitMode) {
+                                        "FIT" -> "FILL"
+                                        "FILL" -> "ZOOM"
+                                        else -> "FIT"
+                                    }
                                 }
-                            }
+                                .testTag("video_fit_btn")
                         ) {
                             Text(
                                 text = videoFitMode,
@@ -2149,41 +2444,44 @@ private fun FullscreenVideoOverlay(
                             )
                         }
 
-                        // 1.0x speed button
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Black.copy(alpha = 0.60f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier.clickable {
-                                videoSpeed = when (videoSpeed) {
-                                    "1.0x" -> "1.25x"
-                                    "1.25x" -> "1.5x"
-                                    "1.5x" -> "2.0x"
-                                    "2.0x" -> "0.75x"
-                                    else -> "1.0x"
+                            modifier = Modifier
+                                .clickable {
+                                    val nextSpeed = when (speedLabel) {
+                                        "1.0x" -> 1.25f
+                                        "1.25x" -> 1.5f
+                                        "1.5x" -> 2.0f
+                                        "2.0x" -> 0.75f
+                                        else -> 1.0f
+                                    }
+                                    onSetPlaybackSpeed(nextSpeed)
                                 }
-                            }
+                                .testTag("video_speed_btn")
                         ) {
                             Text(
-                                text = videoSpeed,
+                                text = speedLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = Color.White,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
 
-                        // 720p resolution badge
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = Color.Black.copy(alpha = 0.60f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
-                            modifier = Modifier.clickable {
-                                videoQuality = when (videoQuality) {
-                                    "720p" -> "1080p"
-                                    "1080p" -> "Auto"
-                                    else -> "720p"
+                            modifier = Modifier
+                                .clickable {
+                                    videoQuality = when (videoQuality) {
+                                        "720p" -> "1080p"
+                                        "1080p" -> "Auto"
+                                        else -> "720p"
+                                    }
                                 }
-                            }
+                                .testTag("video_quality_btn")
                         ) {
                             Text(
                                 text = videoQuality,
@@ -2195,13 +2493,12 @@ private fun FullscreenVideoOverlay(
                     }
                 }
 
-                // Center Play/Pause and 10s Rewind/Forward Controls matching screenshot
+                // Center Play/Pause and 10s Rewind/Forward Controls
                 Row(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalArrangement = Arrangement.spacedBy(36.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Rewind 10s
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.45f),
@@ -2225,37 +2522,21 @@ private fun FullscreenVideoOverlay(
                         }
                     }
 
-                    // Play/Pause button with rotating scalloped circle
-                    Surface(
-                        shape = ScallopedCircleShape(),
-                        color = Color.White,
-                        shadowElevation = 8.dp,
-                        modifier = Modifier
-                            .size(72.dp)
-                            .rotate(if (playerState.isPlaying) videoSpinAngle else 0f)
-                            .clip(ScallopedCircleShape())
-                            .clickable(onClick = onTogglePlayPause)
-                            .testTag("video_play_pause_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (playerState.isBuffering) {
-                                CircularProgressIndicator(
-                                    color = Color.Black,
-                                    strokeWidth = 3.dp,
-                                    modifier = Modifier.size(28.dp)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                                    contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
-                        }
-                    }
+                    RotatingScallopedPlayButton(
+                        isPlaying = playerState.isPlaying,
+                        isBuffering = playerState.isBuffering,
+                        playIcon = Icons.Filled.PlayArrow,
+                        pauseIcon = Icons.Filled.Pause,
+                        containerColor = Color.White,
+                        contentColor = Color.Black,
+                        size = 72.dp,
+                        iconSize = 36.dp,
+                        onClick = onTogglePlayPause,
+                        testTag = "video_play_pause_btn",
+                        lobes = 10,
+                        rotationDurationMs = 6000
+                    )
 
-                    // Forward 10s
                     Surface(
                         shape = CircleShape,
                         color = Color.Black.copy(alpha = 0.45f),
@@ -2280,63 +2561,76 @@ private fun FullscreenVideoOverlay(
                     }
                 }
 
-                // Bottom Seekbar matching screenshot with 0:16 and 6:03 timestamps
-                Column(
+                VideoSeekbarHud(
+                    positionMsFlow = positionMsFlow,
+                    totalDurationMs = totalDurationMs,
+                    onSeekTo = onSeekTo,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .padding(bottom = 6.dp)
-                ) {
-                    var isDragging by remember { mutableStateOf(false) }
-                    var dragProgress by remember { mutableFloatStateOf(0f) }
-                    val currentMs = if (isDragging) {
-                        (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
-                    } else {
-                        currentPos
-                    }
-
-                    Slider(
-                        value = if (totalDurationMs > 0L) {
-                            if (isDragging) dragProgress else (currentPos.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f,
-                        onValueChange = { frac ->
-                            isDragging = true
-                            dragProgress = frac
-                        },
-                        onValueChangeFinished = {
-                            isDragging = false
-                            val targetMs = (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
-                            onSeekTo(targetMs)
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.White,
-                            activeTrackColor = Color.White,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.35f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("video_seek_slider")
-                    )
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = formatDurationMs(currentMs),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White
-                        )
-                        Text(
-                            text = formatDurationMs(totalDurationMs),
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
+                )
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoSeekbarHud(
+    positionMsFlow: StateFlow<Long>,
+    totalDurationMs: Long,
+    onSeekTo: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val currentPos by positionMsFlow.collectAsStateWithLifecycle()
+    var isDragging by remember { mutableStateOf(false) }
+    var dragProgress by remember { mutableFloatStateOf(0f) }
+    val currentMs = if (isDragging) {
+        (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
+    } else {
+        currentPos
+    }
+
+    Column(modifier = modifier) {
+        Slider(
+            value = if (totalDurationMs > 0L) {
+                if (isDragging) dragProgress else (currentPos.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+            } else 0f,
+            onValueChange = { frac ->
+                isDragging = true
+                dragProgress = frac
+            },
+            onValueChangeFinished = {
+                isDragging = false
+                val targetMs = (dragProgress * totalDurationMs.coerceAtLeast(1L)).toLong()
+                onSeekTo(targetMs)
+            },
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.35f)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("video_seek_slider")
+        )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = formatDurationMs(currentMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White
+            )
+            Text(
+                text = formatDurationMs(totalDurationMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = Color.White.copy(alpha = 0.85f)
+            )
         }
     }
 }
@@ -2348,13 +2642,17 @@ private fun buildMutedSyncVideoHtml(videoId: String): String {
         <html>
         <head>
           <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <meta name="referrer" content="strict-origin-when-cross-origin">
           <style>
             html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-            #player { position: fixed; inset: 0; width: 100%; height: 100%; }
+            #player { position: fixed; inset: 0; width: 100%; height: 100%; transform-origin: center center; transition: transform 0.2s ease; }
+            #player.fit { object-fit: contain; transform: scale(1.0); }
+            #player.fill { object-fit: cover; transform: scale(1.18); }
+            #player.zoom { object-fit: cover; transform: scale(1.38); }
           </style>
         </head>
         <body>
-          <div id="player"></div>
+          <div id="player" class="fit"></div>
           <script>
             var tag = document.createElement('script');
             tag.src = "https://www.youtube.com/iframe_api";
@@ -2364,9 +2662,11 @@ private fun buildMutedSyncVideoHtml(videoId: String): String {
             var player = null;
             var pendingPlay = true;
             var pendingSec = 0;
+            var pendingRate = 1.0;
 
             function onYouTubeIframeAPIReady() {
               player = new YT.Player('player', {
+                host: 'https://www.youtube-nocookie.com',
                 videoId: '$safeId',
                 playerVars: {
                   autoplay: 1,
@@ -2377,14 +2677,27 @@ private fun buildMutedSyncVideoHtml(videoId: String): String {
                   iv_load_policy: 3,
                   playsinline: 1,
                   fs: 0,
-                  disablekb: 1
+                  disablekb: 1,
+                  origin: 'https://www.youtube-nocookie.com'
                 },
                 events: {
                   onReady: function(e) {
                     try {
                       e.target.mute();
-                      if (pendingSec > 1) e.target.seekTo(pendingSec, true);
+                      if (e.target.setPlaybackRate) e.target.setPlaybackRate(pendingRate);
+                      if (pendingSec >= 0.5) e.target.seekTo(pendingSec, true);
                       if (pendingPlay) e.target.playVideo(); else e.target.pauseVideo();
+                    } catch (err) {}
+                  },
+                  onStateChange: function(e) {
+                    try {
+                      if (e.data === 1 && player && player.getCurrentTime) {
+                        var cur = player.getCurrentTime();
+                        if (Math.abs(cur - pendingSec) > 2.5) {
+                          player.seekTo(pendingSec, true);
+                        }
+                        if (player.setPlaybackRate) player.setPlaybackRate(pendingRate);
+                      }
                     } catch (err) {}
                   },
                   onError: function(e) {
@@ -2396,14 +2709,32 @@ private fun buildMutedSyncVideoHtml(videoId: String): String {
               });
             }
 
-            window.syncVideoState = function(shouldPlay, targetSec) {
+            window.updateVideoHudOptions = function(fitMode, rate, quality) {
+              var el = document.getElementById('player');
+              if (el) {
+                el.className = (fitMode === 'FILL') ? 'fill' : (fitMode === 'ZOOM' ? 'zoom' : 'fit');
+              }
+              pendingRate = Number(rate) || 1.0;
+              if (player) {
+                try {
+                  if (player.setPlaybackRate) player.setPlaybackRate(pendingRate);
+                  if (player.setPlaybackQuality && quality) {
+                    var q = (quality === '1080p') ? 'hd1080' : ((quality === '720p') ? 'hd720' : 'default');
+                    player.setPlaybackQuality(q);
+                  }
+                } catch (err) {}
+              }
+            };
+
+            window.syncVideoState = function(shouldPlay, targetSec, forceSeek) {
               pendingPlay = !!shouldPlay;
               pendingSec = Number(targetSec) || 0;
               if (!player || typeof player.getPlayerState !== 'function') return;
               try {
                 player.mute();
-                var cur = player.getCurrentTime ? player.getCurrentTime() : 0;
-                if (Math.abs(cur - pendingSec) > 2.5) {
+                var cur = (player.getCurrentTime && player.getCurrentTime()) || 0;
+                var threshold = forceSeek ? 0.6 : 2.5;
+                if (Math.abs(cur - pendingSec) > threshold) {
                   player.seekTo(pendingSec, true);
                 }
                 var st = player.getPlayerState();
@@ -2470,62 +2801,193 @@ private fun MusicFlowStage(
     track: Track,
     nextTrack: Track?,
     isPlaying: Boolean,
+    isSparkingFlow: Boolean = false,
+    flowVibeLabel: String = "Auto Match",
     compactLandscape: Boolean = false,
-    onSparkFlow: () -> Unit
+    onSkipNext: () -> Unit = {},
+    onSparkFlow: (String?) -> Unit
 ) {
+    val flowVibes = remember {
+        listOf("Auto Match", "Energy Boost", "Midnight Chill", "Romantic", "Punjabi")
+    }
+    val pulseTransition = rememberInfiniteTransition(label = "music_flow_pulse")
+    val haloScale by pulseTransition.animateFloat(
+        initialValue = 1.0f,
+        targetValue = if (isPlaying) 1.09f else 1.01f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "flow_halo_scale"
+    )
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 10.dp)
             .testTag("player_music_flow_stage")
     ) {
         Box(
             modifier = Modifier
-                .size(if (compactLandscape) 128.dp else 210.dp)
-                .clip(CircleShape)
-                .border(3.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f), CircleShape),
+                .size(if (compactLandscape) 126.dp else 188.dp),
             contentAlignment = Alignment.Center
         ) {
-            ArtworkImage(
-                artworkUrl = track.artworkUrl,
-                contentDescription = track.title,
-                modifier = Modifier.size(if (compactLandscape) 116.dp else 194.dp),
-                cornerRadius = if (compactLandscape) 58.dp else 97.dp
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .graphicsLayer {
+                        scaleX = haloScale
+                        scaleY = haloScale
+                    }
+                    .clip(CircleShape)
+                    .background(
+                        Brush.radialGradient(
+                            listOf(
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.34f else 0.14f),
+                                Color.Transparent
+                            )
+                        )
+                    )
             )
+            Box(
+                modifier = Modifier
+                    .size(if (compactLandscape) 114.dp else 168.dp)
+                    .clip(CircleShape)
+                    .border(2.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                ArtworkImage(
+                    artworkUrl = track.artworkUrl,
+                    contentDescription = track.title,
+                    modifier = Modifier.size(if (compactLandscape) 104.dp else 156.dp),
+                    cornerRadius = if (compactLandscape) 52.dp else 78.dp,
+                    maxSizePx = 420
+                )
+            }
         }
-        Spacer(modifier = Modifier.height(if (compactLandscape) 6.dp else 14.dp))
-        EqualizerBars(
-            isPlaying = isPlaying,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(width = 44.dp, height = if (compactLandscape) 16.dp else 24.dp)
-        )
-        Spacer(modifier = Modifier.height(if (compactLandscape) 4.dp else 10.dp))
-        Text(
-            text = "CONTINUOUS MUSIC FLOW",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary
-        )
-        if (!compactLandscape && nextTrack != null) {
+
+        Spacer(modifier = Modifier.height(if (compactLandscape) 6.dp else 10.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            EqualizerBars(
+                isPlaying = isPlaying,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(width = 32.dp, height = if (compactLandscape) 14.dp else 18.dp)
+            )
             Text(
-                text = "Up next: ${nextTrack.title} · ${nextTrack.artist}",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
+                text = "MUSIC FLOW · ${flowVibeLabel.uppercase()}",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
             )
         }
-        Spacer(modifier = Modifier.height(if (compactLandscape) 6.dp else 12.dp))
+
+        if (!compactLandscape) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            ) {
+                flowVibes.forEach { vibe ->
+                    val active = vibe.equals(flowVibeLabel, ignoreCase = true)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(
+                            0.75.dp,
+                            if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                        ),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(enabled = !isSparkingFlow) { onSparkFlow(vibe) }
+                            .testTag("music_flow_vibe_${vibe.lowercase().replace(" ", "_")}")
+                    ) {
+                        Text(
+                            text = vibe,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+            }
+
+            if (nextTrack != null) {
+                Spacer(modifier = Modifier.height(10.dp))
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.8f),
+                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .clickable(onClick = onSkipNext)
+                        .testTag("music_flow_up_next_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ArtworkImage(
+                            artworkUrl = nextTrack.artworkUrl,
+                            contentDescription = nextTrack.title,
+                            modifier = Modifier.size(38.dp),
+                            cornerRadius = 9.dp,
+                            maxSizePx = 140
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "UP NEXT IN FLOW",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = "${nextTrack.title} · ${nextTrack.artist}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Filled.SkipNext,
+                            contentDescription = "Skip to next in Flow",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(if (compactLandscape) 6.dp else 10.dp))
+
         Button(
-            onClick = onSparkFlow,
+            onClick = { onSparkFlow(flowVibeLabel) },
+            enabled = !isSparkingFlow,
             shape = CircleShape,
             modifier = Modifier.testTag("music_flow_spark_btn")
         ) {
-            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+            if (isSparkingFlow) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            } else {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+            }
             Spacer(modifier = Modifier.width(6.dp))
-            Text("Refresh TinyFish AI Flow")
+            Text(if (isSparkingFlow) "Tuning TinyFish Flow…" else "Refresh TinyFish AI Flow")
         }
     }
 }
@@ -2684,9 +3146,10 @@ private fun VinylGlassArtwork(
     isPlaying: Boolean,
     compactLandscape: Boolean = false
 ) {
-    val angle = if (isPlaying) {
+    val staticZeroState: State<Float> = remember { mutableFloatStateOf(0f) }
+    val angleState: State<Float> = if (isPlaying) {
         val infiniteTransition = rememberInfiniteTransition(label = "vinyl_spin")
-        val animatedAngle by infiniteTransition.animateFloat(
+        infiniteTransition.animateFloat(
             initialValue = 0f,
             targetValue = 360f,
             animationSpec = infiniteRepeatable(
@@ -2695,9 +3158,8 @@ private fun VinylGlassArtwork(
             ),
             label = "vinyl_angle"
         )
-        animatedAngle
     } else {
-        0f
+        staticZeroState
     }
 
     BoxWithConstraints(
@@ -2714,7 +3176,7 @@ private fun VinylGlassArtwork(
             Box(
                 modifier = Modifier
                     .size(discSize)
-                    .rotate(angle)
+                    .graphicsLayer { rotationZ = angleState.value }
                     .clip(CircleShape)
                     .background(
                         Brush.radialGradient(

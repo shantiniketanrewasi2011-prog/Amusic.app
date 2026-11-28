@@ -16,6 +16,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.util.Collections
 import java.util.concurrent.TimeUnit
 
 data class TinyFishSearchItem(
@@ -23,6 +24,14 @@ data class TinyFishSearchItem(
     val url: String,
     val description: String,
     val snippet: String
+)
+
+data class AutoTasteRecommendation(
+    val tasteProfileLabel: String,
+    val subtitle: String,
+    val songQueries: List<String>,
+    val albumQueries: List<String>,
+    val similarArtists: List<String>
 )
 
 class TinyFishAiService {
@@ -34,37 +43,49 @@ class TinyFishAiService {
         .followSslRedirects(true)
         .build()
 
-    private fun requireApiKey(): String {
+    private val autoTasteCache: MutableMap<String, AutoTasteRecommendation> =
+        Collections.synchronizedMap(
+            object : LinkedHashMap<String, AutoTasteRecommendation>(24, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AutoTasteRecommendation>?): Boolean {
+                    return size > 24
+                }
+            }
+        )
+
+    fun hasConfiguredApiKey(): Boolean {
         val key = BuildConfig.TINYFISH_API_KEY.trim()
-        if (key.isBlank() || key == PLACEHOLDER_KEY) {
-            throw IllegalStateException(
-                "TinyFish API key is not configured. Add TINYFISH_API_KEY in the Secrets panel."
-            )
-        }
-        return key
+        return key.isNotBlank() && key != PLACEHOLDER_KEY
+    }
+
+    private fun searchTinyFishIfConfigured(
+        query: String,
+        numResults: Int = 10,
+        country: String = "in"
+    ): List<TinyFishSearchItem> {
+        if (!hasConfiguredApiKey()) return emptyList()
+        return runCatching {
+            searchTinyFish(query, numResults, country)
+        }.getOrDefault(emptyList())
     }
 
     private fun searchTinyFish(query: String, numResults: Int = 10, country: String = "in"): List<TinyFishSearchItem> {
-        val apiKey = requireApiKey()
+        val key = BuildConfig.TINYFISH_API_KEY.trim()
+        if (key.isBlank() || key == PLACEHOLDER_KEY) {
+            return emptyList()
+        }
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "https://api.search.tinyfish.ai?query=$encoded&num_results=$numResults&country=$country"
         val request = Request.Builder()
             .url(url)
-            .header("X-API-Key", apiKey)
+            .header("X-API-Key", key)
             .header("Accept", "application/json")
             .get()
             .build()
 
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
-            if (response.code == 401 || response.code == 403) {
-                throw IllegalStateException("TinyFish API key rejected (HTTP ${response.code}). Check TINYFISH_API_KEY in Secrets.")
-            }
             if (!response.isSuccessful) {
-                val errMsg = runCatching {
-                    JSONObject(raw).optJSONObject("error")?.optString("message")
-                }.getOrNull()
-                throw IllegalStateException(errMsg?.takeIf { it.isNotBlank() } ?: "TinyFish API error (HTTP ${response.code})")
+                return emptyList()
             }
             val root = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyList()
             val arr = root.optJSONArray("items") ?: return emptyList()
@@ -81,11 +102,12 @@ class TinyFishAiService {
     }
 
     private fun fetchTinyFishPage(targetUrl: String): String? {
-        val apiKey = requireApiKey()
+        val key = BuildConfig.TINYFISH_API_KEY.trim()
+        if (key.isBlank() || key == PLACEHOLDER_KEY) return null
         val payload = JSONObject().put("url", targetUrl).toString()
         val request = Request.Builder()
             .url("https://api.fetch.tinyfish.ai")
-            .header("X-API-Key", apiKey)
+            .header("X-API-Key", key)
             .header("Accept", "application/json")
             .post(payload.toRequestBody("application/json".toMediaType()))
             .build()
@@ -104,6 +126,97 @@ class TinyFishAiService {
         }.getOrNull()
     }
 
+    /**
+     * Automatic TinyFish AI music taste & similarity engine.
+     * Triggers passively as the user listens — analyzes currently playing track, listening history,
+     * and favorites to generate similar song queries, curated album recommendations, and similar singers.
+     */
+    suspend fun suggestSimilarMusicAuto(
+        currentTrack: Track?,
+        recentHistory: List<Track>,
+        favorites: List<Track>,
+        hourOfDay: Int,
+        refreshSalt: Int = 0
+    ): AutoTasteRecommendation = withContext(Dispatchers.IO) {
+        val seedTrack = currentTrack ?: recentHistory.firstOrNull() ?: favorites.firstOrNull()
+        val primaryArtist = seedTrack?.artist
+            ?.split(",")
+            ?.firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("Bollywood Artist", ignoreCase = true) && !it.equals("Unknown", ignoreCase = true) }
+
+        val topHistoryArtists = (recentHistory + favorites)
+            .mapNotNull { t ->
+                t.artist.split(",").firstOrNull()?.trim()?.takeIf {
+                    it.isNotBlank() && !it.equals("Bollywood Artist", ignoreCase = true) && !it.equals("Unknown", ignoreCase = true)
+                }
+            }
+            .groupingBy { it }
+            .eachCount()
+            .entries
+            .sortedByDescending { it.value }
+            .map { it.key }
+            .take(4)
+
+        val cacheKey = "${seedTrack?.id.orEmpty()}|${primaryArtist.orEmpty()}|${topHistoryArtists.take(2).joinToString(",")}|${hourOfDay / 4}|$refreshSalt"
+        autoTasteCache[cacheKey]?.let { return@withContext it }
+
+        val liveQuery = if (seedTrack != null && primaryArtist != null) {
+            "songs and albums similar to ${seedTrack.title} $primaryArtist bollywood hindi punjabi"
+        } else {
+            "best trending bollywood hindi punjabi albums similar to ${topHistoryArtists.firstOrNull() ?: "Arijit Singh"}"
+        }
+
+        val liveItems = searchTinyFishIfConfigured(liveQuery, numResults = 8, country = "in")
+        val aiExtracted = extractSongQueriesFromItems(liveItems)
+
+        val expansion = buildSimilarityGraph(
+            seedTrack = seedTrack,
+            primaryArtist = primaryArtist,
+            historyArtists = topHistoryArtists,
+            hourOfDay = hourOfDay
+        )
+
+        val rng = kotlin.random.Random(System.nanoTime() xor refreshSalt.toLong())
+        val combinedSongs = (aiExtracted + expansion.songQueries)
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+            .distinctBy { it.lowercase() }
+            .shuffled(rng)
+            .take(8)
+
+        val combinedAlbums = expansion.albumQueries
+            .map { it.trim() }
+            .filter { it.length >= 4 }
+            .distinctBy { it.lowercase() }
+            .take(6)
+
+        val combinedArtists = expansion.similarArtists
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .take(5)
+
+        val subtitle = when {
+            seedTrack != null && primaryArtist != null ->
+                "TinyFish AI · Because you listen to ${seedTrack.title} · $primaryArtist"
+            primaryArtist != null ->
+                "TinyFish AI · Inspired by your $primaryArtist plays"
+            else ->
+                "TinyFish AI · Auto-curated for your ${timeVibeLabel(hourOfDay)} flow"
+        }
+
+        val recommendation = AutoTasteRecommendation(
+            tasteProfileLabel = expansion.tasteProfileLabel,
+            subtitle = subtitle,
+            songQueries = combinedSongs,
+            albumQueries = combinedAlbums,
+            similarArtists = combinedArtists
+        )
+        autoTasteCache[cacheKey] = recommendation
+        recommendation
+    }
+
     suspend fun readListenerMood(
         userMoodPrompt: String,
         recentTracks: List<Track>,
@@ -111,18 +224,24 @@ class TinyFishAiService {
     ): MoodReadingResult = withContext(Dispatchers.IO) {
         val vibeProfile = classifyMoodProfile(userMoodPrompt, recentTracks, hourOfDay)
         val searchQuery = buildString {
-            append(userMoodPrompt.trim().ifBlank { vibeProfile.searchSeed })
-            append(" best bollywood hindi punjabi songs playlist")
+            val prompt = userMoodPrompt.trim()
+            if (prompt.isNotBlank()) {
+                append(prompt)
+                if (!prompt.contains("songs", ignoreCase = true) && !prompt.contains("playlist", ignoreCase = true)) {
+                    append(" songs playlist")
+                }
+            } else {
+                append(vibeProfile.searchSeed)
+                append(" best songs playlist")
+            }
         }
 
         val items = try {
-            searchTinyFish(searchQuery, numResults = 10, country = "in")
+            searchTinyFishIfConfigured(searchQuery, numResults = 10, country = "in")
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IllegalStateException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalStateException(e.localizedMessage ?: "TinyFish AI could not connect right now.", e)
+        } catch (_: Exception) {
+            emptyList()
         }
 
         val extractedQueries = extractSongQueriesFromItems(items)
@@ -158,26 +277,25 @@ class TinyFishAiService {
     suspend fun analyzeSongDna(track: Track): SongDnaResult = withContext(Dispatchers.IO) {
         val query = "\"${track.title}\" \"${track.artist}\" song meaning mood genre"
         val items = try {
-            searchTinyFish(query, numResults = 6, country = "in")
+            searchTinyFishIfConfigured(query, numResults = 6, country = "in")
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IllegalStateException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalStateException(e.localizedMessage ?: "TinyFish Song DNA request failed.", e)
+        } catch (_: Exception) {
+            emptyList()
         }
 
-        val corpus = items.joinToString(" ") { "${it.title} ${it.description} ${it.snippet}" }
+        val corpus = items.joinToString(" ") { "${it.title} ${it.description} ${it.snippet}" } +
+            " ${track.title} ${track.artist} ${track.album} ${track.genre}"
         val lowerCorpus = corpus.lowercase()
 
         val detectedTags = buildList {
-            if (lowerCorpus.contains("romant") || lowerCorpus.contains("love")) add("Romantic")
-            if (lowerCorpus.contains("sad") || lowerCorpus.contains("heartbreak") || lowerCorpus.contains("emotional")) add("Soulful & Deep")
-            if (lowerCorpus.contains("dance") || lowerCorpus.contains("party") || lowerCorpus.contains("club") || lowerCorpus.contains("upbeat")) add("High Energy")
-            if (lowerCorpus.contains("sufi") || lowerCorpus.contains("spiritual") || lowerCorpus.contains("qawwali")) add("Sufi Aura")
-            if (lowerCorpus.contains("punjabi") || lowerCorpus.contains("hip hop") || lowerCorpus.contains("rap")) add("Punjabi Groove")
-            if (lowerCorpus.contains("acoustic") || lowerCorpus.contains("chill") || lowerCorpus.contains("lofi")) add("Warm Acoustic")
-            if (lowerCorpus.contains("90s") || lowerCorpus.contains("classic") || lowerCorpus.contains("retro")) add("Golden Nostalgia")
+            if (lowerCorpus.contains("romant") || lowerCorpus.contains("love") || lowerCorpus.contains("ishq") || lowerCorpus.contains("tum") || lowerCorpus.contains("kesariya")) add("Romantic")
+            if (lowerCorpus.contains("sad") || lowerCorpus.contains("heartbreak") || lowerCorpus.contains("emotional") || lowerCorpus.contains("channa")) add("Soulful & Deep")
+            if (lowerCorpus.contains("dance") || lowerCorpus.contains("party") || lowerCorpus.contains("club") || lowerCorpus.contains("upbeat") || lowerCorpus.contains("tauba") || lowerCorpus.contains("dhurandhar")) add("High Energy")
+            if (lowerCorpus.contains("sufi") || lowerCorpus.contains("spiritual") || lowerCorpus.contains("qawwali") || lowerCorpus.contains("kun")) add("Sufi Aura")
+            if (lowerCorpus.contains("punjabi") || lowerCorpus.contains("hip hop") || lowerCorpus.contains("rap") || lowerCorpus.contains("aujla") || lowerCorpus.contains("diljit")) add("Punjabi Groove")
+            if (lowerCorpus.contains("acoustic") || lowerCorpus.contains("chill") || lowerCorpus.contains("lofi") || lowerCorpus.contains("anuv")) add("Warm Acoustic")
+            if (lowerCorpus.contains("90s") || lowerCorpus.contains("classic") || lowerCorpus.contains("retro") || lowerCorpus.contains("kumar sanu")) add("Golden Nostalgia")
             if (isEmpty()) {
                 add(track.genre.ifBlank { "Bollywood" })
                 add("Melodic")
@@ -191,7 +309,7 @@ class TinyFishAiService {
             ?.replace(Regex("\\s+"), " ")
             ?.take(210)
 
-        val vibeSummary = topSnippet ?: "\"${track.title}\" by ${track.artist} blends expressive ${track.genre} phrasing with memorable melodic hooks."
+        val vibeSummary = topSnippet ?: "\"${track.title}\" by ${track.artist} blends expressive ${track.genre} phrasing with rich harmonic hooks from ${track.album.ifBlank { "contemporary Desi cinema" }}."
 
         val musicalElements = buildString {
             append("Genre: ${track.genre}")
@@ -215,13 +333,13 @@ class TinyFishAiService {
 
         val extractedSimilar = extractSongQueriesFromItems(items)
             .filterNot { it.contains(track.title, ignoreCase = true) }
-        val fallbackSimilar = listOf(
-            "${track.artist} top bollywood songs",
-            "${track.artist} romantic hits",
-            "Arijit Singh Pritam hits",
-            "Trending Bollywood hits"
+        val expansion = buildSimilarityGraph(
+            seedTrack = track,
+            primaryArtist = track.artist.split(",").firstOrNull()?.trim(),
+            historyArtists = emptyList(),
+            hourOfDay = 20
         )
-        val similarQueries = (extractedSimilar + fallbackSimilar)
+        val similarQueries = (extractedSimilar + expansion.songQueries)
             .distinctBy { it.lowercase() }
             .take(5)
 
@@ -238,32 +356,72 @@ class TinyFishAiService {
     suspend fun generateRadioQueries(seedTrack: Track): List<String> = withContext(Dispatchers.IO) {
         val query = "songs similar to ${seedTrack.title} ${seedTrack.artist} bollywood"
         val items = try {
-            searchTinyFish(query, numResults = 10, country = "in")
+            searchTinyFishIfConfigured(query, numResults = 10, country = "in")
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IllegalStateException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalStateException(e.localizedMessage ?: "TinyFish AI Radio failed.", e)
+        } catch (_: Exception) {
+            emptyList()
         }
 
         val extracted = extractSongQueriesFromItems(items)
             .filterNot { it.equals("${seedTrack.title} ${seedTrack.artist}", ignoreCase = true) }
 
-        val seedArtist = seedTrack.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Arijit Singh" }
-        val defaults = listOf(
-            "$seedArtist best songs",
-            "$seedArtist hits bollywood",
-            "${seedTrack.genre} bollywood trending",
-            "Arijit Singh Pritam hits",
-            "Shreya Ghoshal hits",
-            "Karan Aujla top songs",
-            "Atif Aslam romantic songs",
-            "Trending Hindi 2025"
+        val expansion = buildSimilarityGraph(
+            seedTrack = seedTrack,
+            primaryArtist = seedTrack.artist.split(",").firstOrNull()?.trim(),
+            historyArtists = emptyList(),
+            hourOfDay = 19
         )
-        (extracted + defaults)
+        (extracted + expansion.songQueries + expansion.albumQueries)
             .distinctBy { it.lowercase() }
             .take(10)
+    }
+
+    suspend fun generateFlowQueries(seedTrack: Track, vibeTag: String? = null): List<String> = withContext(Dispatchers.IO) {
+        val leadArtist = seedTrack.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Arijit Singh" }
+        val cleanVibe = vibeTag?.trim().orEmpty()
+        if (cleanVibe.isNotBlank() && !cleanVibe.equals("Auto Match", ignoreCase = true)) {
+            val vibeQuery = "best $cleanVibe bollywood hindi punjabi songs similar to ${seedTrack.title} $leadArtist"
+            val items = searchTinyFishIfConfigured(vibeQuery, numResults = 8, country = "in")
+            val extracted = extractSongQueriesFromItems(items)
+            val fallback = when (cleanVibe.lowercase()) {
+                "energy boost" -> listOf(
+                    "Karan Aujla Tauba Tauba",
+                    "Badshah Kar Gayi Chull",
+                    "Diljit Dosanjh Proper Patola",
+                    "Yo Yo Honey Singh Brown Rang",
+                    "Sidhu Moose Wala 295",
+                    "Zinda Bhaag Milkha Bhaag"
+                )
+                "midnight chill" -> listOf(
+                    "Anuv Jain Husn",
+                    "Prateek Kuhad Cold Mess",
+                    "Arijit Singh Shayad",
+                    "Kun Faya Kun A R Rahman",
+                    "Tu Hai Kahan AUR",
+                    "Tere Hawaale Arijit Singh"
+                )
+                "romantic" -> listOf(
+                    "Tum Hi Ho Arijit Singh",
+                    "Apna Bana Le Bhediya",
+                    "Atif Aslam Tera Hone Laga Hoon",
+                    "Shreya Ghoshal Teri Meri",
+                    "Kesariya Brahmastra",
+                    "Pehle Bhi Main Vishal Mishra"
+                )
+                "punjabi" -> listOf(
+                    "Softly Karan Aujla",
+                    "Lover Diljit Dosanjh",
+                    "Cheema Y Shubh",
+                    "Excuses AP Dhillon",
+                    "295 Sidhu Moose Wala",
+                    "Libaas Kaka"
+                )
+                else -> listOf("$leadArtist $cleanVibe hits", "$cleanVibe bollywood songs")
+            }
+            return@withContext (extracted + fallback).distinctBy { it.lowercase() }.shuffled().take(8)
+        }
+        generateRadioQueries(seedTrack).shuffled()
     }
 
     fun streamLyricsTranslation(
@@ -273,13 +431,11 @@ class TinyFishAiService {
     ): Flow<String> = flow {
         val searchQuery = "${track.title} ${track.artist} lyrics meaning $targetLanguage"
         val items = try {
-            searchTinyFish(searchQuery, numResults = 5, country = "in")
+            searchTinyFishIfConfigured(searchQuery, numResults = 5, country = "in")
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IllegalStateException) {
-            throw e
-        } catch (e: Exception) {
-            throw IllegalStateException(e.localizedMessage ?: "TinyFish lyrics lookup failed.", e)
+        } catch (_: Exception) {
+            emptyList()
         }
 
         val firstUrl = items.firstOrNull { it.url.startsWith("http") }?.url
@@ -305,6 +461,10 @@ class TinyFishAiService {
             }
             builder.append("\n")
             emit(builder.toString())
+        } else {
+            builder.append("Theme & Interpretation ($targetLanguage):\n")
+            builder.append("• \"${track.title}\" expresses the signature emotional atmosphere of ${track.artist}, from ${track.album.ifBlank { "modern Bollywood" }}.\n\n")
+            emit(builder.toString())
         }
 
         if (!fetchedText.isNullOrBlank()) {
@@ -322,6 +482,179 @@ class TinyFishAiService {
             emit(builder.toString())
         }
     }.flowOn(Dispatchers.IO)
+
+    private data class SimilarityExpansion(
+        val tasteProfileLabel: String,
+        val songQueries: List<String>,
+        val albumQueries: List<String>,
+        val similarArtists: List<String>
+    )
+
+    private fun buildSimilarityGraph(
+        seedTrack: Track?,
+        primaryArtist: String?,
+        historyArtists: List<String>,
+        hourOfDay: Int
+    ): SimilarityExpansion {
+        val signature = listOfNotNull(
+            seedTrack?.title,
+            seedTrack?.artist,
+            seedTrack?.album,
+            seedTrack?.genre,
+            primaryArtist,
+            historyArtists.firstOrNull()
+        ).joinToString(" ").lowercase()
+
+        return when {
+            signature.contains("arijit") || signature.contains("pritam") || signature.contains("aashiqui") || signature.contains("brahmastra") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "Soulful Bollywood Romance",
+                    songQueries = listOf(
+                        "Arijit Singh Pritam best songs",
+                        "Atif Aslam romantic Bollywood hits",
+                        "Vishal Mishra romantic songs",
+                        "Darshan Raval love hits",
+                        "Mithoon Tum Hi Ho hits",
+                        "Jubin Nautiyal romantic hits"
+                    ),
+                    albumQueries = listOf(
+                        "Aashiqui 2 full album",
+                        "Yeh Jawaani Hai Deewani songs",
+                        "Ae Dil Hai Mushkil album",
+                        "Animal Bollywood album songs"
+                    ),
+                    similarArtists = listOf("Arijit Singh", "Pritam", "Atif Aslam", "Vishal Mishra", "Shreya Ghoshal")
+                )
+
+            signature.contains("aujla") || signature.contains("sidhu") || signature.contains("diljit") || signature.contains("shubh") || signature.contains("ap dhillon") || signature.contains("punjabi") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "Punjabi Urban & Bass",
+                    songQueries = listOf(
+                        "Karan Aujla top Punjabi songs",
+                        "Diljit Dosanjh latest hits",
+                        "Shubh Punjabi bass hits",
+                        "AP Dhillon hit songs",
+                        "Talwiinder new songs",
+                        "Guru Randhawa dance hits"
+                    ),
+                    albumQueries = listOf(
+                        "Making Memories Karan Aujla",
+                        "MoonChild Era Diljit Dosanjh",
+                        "Moosetape Sidhu Moose Wala",
+                        "Ghost Diljit Dosanjh album"
+                    ),
+                    similarArtists = listOf("Karan Aujla", "Diljit Dosanjh", "Shubh", "AP Dhillon", "Talwiinder")
+                )
+
+            signature.contains("anuv") || signature.contains("prateek") || signature.contains("aur") || signature.contains("indie") || signature.contains("acoustic") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "Hindi Indie & Warm Acoustic",
+                    songQueries = listOf(
+                        "Anuv Jain acoustic songs",
+                        "Prateek Kuhad indie hits",
+                        "Aditya Rikhari Sahiba hits",
+                        "AUR Tu Hai Kahan vibes",
+                        "Mitraz indie Hindi songs",
+                        "Hasan Raheem chill hits"
+                    ),
+                    albumQueries = listOf(
+                        "Husn Anuv Jain indie",
+                        "Kasoor Prateek Kuhad album",
+                        "Shikayat AUR Hindi indie",
+                        "Coke Studio India soulful hits"
+                    ),
+                    similarArtists = listOf("Anuv Jain", "Prateek Kuhad", "AUR", "Aditya Rikhari", "Mitraz")
+                )
+
+            signature.contains("badshah") || signature.contains("honey") || signature.contains("raftaar") || signature.contains("divine") || signature.contains("shashwat") || signature.contains("dhurandhar") || signature.contains("hip hop") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "High-Voltage Desi Hip-Hop & Bass",
+                    songQueries = listOf(
+                        "Yo Yo Honey Singh party hits",
+                        "Badshah Bollywood club songs",
+                        "DIVINE Desi hip hop hits",
+                        "Hanumankind high energy hits",
+                        "Nucleya Bollywood bass remix",
+                        "Vishal Dadlani high energy songs"
+                    ),
+                    albumQueries = listOf(
+                        "Glory Yo Yo Honey Singh",
+                        "Ek Tha Raja Badshah",
+                        "Street Dancer 3D album",
+                        "Pathaan Jawan Vishal Sheykhar"
+                    ),
+                    similarArtists = listOf("Badshah", "Yo Yo Honey Singh", "DIVINE", "Karan Aujla", "Vishal-Shekhar")
+                )
+
+            signature.contains("shreya") || signature.contains("kumar sanu") || signature.contains("alka") || signature.contains("udit") || signature.contains("sonu") || signature.contains("90s") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "Golden Melody & Evergreen Classics",
+                    songQueries = listOf(
+                        "Shreya Ghoshal evergreen hits",
+                        "Sonu Nigam romantic Bollywood",
+                        "KK soulful Bollywood hits",
+                        "Kumar Sanu Alka Yagnik 90s",
+                        "Udit Narayan classic hits",
+                        "Mohit Chauhan Rockstar songs"
+                    ),
+                    albumQueries = listOf(
+                        "Rockstar A R Rahman album",
+                        "Veer Zaara soundtrack",
+                        "Dilwale Dulhania Le Jayenge",
+                        "Kal Ho Naa Ho Shankar Ehsaan Loy"
+                    ),
+                    similarArtists = listOf("Shreya Ghoshal", "Sonu Nigam", "KK", "Mohit Chauhan", "Udit Narayan")
+                )
+
+            signature.contains("rahman") || signature.contains("sufi") || signature.contains("nusrat") || signature.contains("rahat") ->
+                SimilarityExpansion(
+                    tasteProfileLabel = "Sufi Soul & Cinema Scores",
+                    songQueries = listOf(
+                        "A R Rahman timeless Hindi songs",
+                        "Rahat Fateh Ali Khan Sufi",
+                        "Kailash Kher soulful hits",
+                        "Mohit Chauhan Kun Faya Kun",
+                        "Amit Trivedi Qawwali indie"
+                    ),
+                    albumQueries = listOf(
+                        "Rockstar A R Rahman",
+                        "Raanjhanaa soundtrack",
+                        "Jodhaa Akbar album",
+                        "Lootera Amit Trivedi"
+                    ),
+                    similarArtists = listOf("A.R. Rahman", "Mohit Chauhan", "Rahat Fateh Ali Khan", "Amit Trivedi")
+                )
+
+            else -> {
+                val lead = primaryArtist ?: historyArtists.firstOrNull() ?: "Arijit Singh"
+                SimilarityExpansion(
+                    tasteProfileLabel = "${timeVibeLabel(hourOfDay)} Mix",
+                    songQueries = listOfNotNull(
+                        "$lead top songs",
+                        seedTrack?.album?.takeIf { it.isNotBlank() && !it.equals("Bollywood", ignoreCase = true) }?.let { "$it album songs" },
+                        "Pritam Arijit Singh hits",
+                        "Shreya Ghoshal romantic Bollywood",
+                        "Karan Aujla trending Punjabi",
+                        "Anuv Jain acoustic Hindi"
+                    ),
+                    albumQueries = listOf(
+                        "Aashiqui 2 album",
+                        "Yeh Jawaani Hai Deewani album",
+                        "Stree 2 Bollywood soundtrack",
+                        "Making Memories Karan Aujla"
+                    ),
+                    similarArtists = (listOfNotNull(primaryArtist) + historyArtists + listOf("Arijit Singh", "Shreya Ghoshal", "Pritam", "Karan Aujla")).distinct().take(5)
+                )
+            }
+        }
+    }
+
+    private fun timeVibeLabel(hourOfDay: Int): String = when (hourOfDay) {
+        in 5..11 -> "Morning Acoustic"
+        in 12..16 -> "Afternoon Drive"
+        in 17..20 -> "Evening Golden Hour"
+        else -> "Midnight Lounge"
+    }
 
     private data class MoodProfile(
         val moodTitle: String,

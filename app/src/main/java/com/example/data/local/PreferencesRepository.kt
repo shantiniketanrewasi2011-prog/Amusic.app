@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AccentPalette
+import com.example.model.AlbumCollection
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateConfig
 import com.example.model.AudioQualityTier
@@ -20,11 +21,14 @@ import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
 import com.example.model.SavedPlaybackSession
 import com.example.model.Track
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -94,6 +98,9 @@ class PreferencesRepository(private val context: Context) {
 
         // Selected Favorite Singers
         val SELECTED_SINGERS = stringPreferencesKey("selected_singers")
+
+        // YouTube Music / Spotify style Saved Albums
+        val SAVED_ALBUMS_JSON = stringPreferencesKey("saved_albums_json")
     }
 
     private val safePrefsData: Flow<Preferences> = context.dataStore.data.catch { err ->
@@ -149,37 +156,62 @@ class PreferencesRepository(private val context: Context) {
             resumeLastSession = prefs[Keys.RESUME_LAST_SESSION] ?: true,
             sleepTimerFadeOut = prefs[Keys.SLEEP_FADE_OUT] ?: true
         )
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
     val recentSearchesFlow: Flow<List<String>> = safePrefsData.map { prefs ->
         prefs[Keys.RECENT_SEARCHES]
             ?.split("|")
             ?.filter { it.isNotBlank() }
             ?: emptyList()
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
     val updateConfigFlow: Flow<AppUpdateConfig> = safePrefsData.map { prefs ->
         decodeUpdateConfig(prefs[Keys.UPDATE_CONFIG_JSON])
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
-    suspend fun getUpdateConfigOnce(): AppUpdateConfig {
+    suspend fun getUpdateConfigOnce(): AppUpdateConfig = withContext(Dispatchers.IO) {
         val raw = runCatching { safePrefsData.first()[Keys.UPDATE_CONFIG_JSON] }.getOrNull()
-        return decodeUpdateConfig(raw)
+        decodeUpdateConfig(raw)
     }
 
-    suspend fun saveUpdateConfig(config: AppUpdateConfig) {
+    suspend fun saveUpdateConfig(config: AppUpdateConfig) = withContext(Dispatchers.IO) {
         val encoded = json.encodeToString(config)
         context.dataStore.edit { it[Keys.UPDATE_CONFIG_JSON] = encoded }
     }
 
     val customFlashCardTracksFlow: Flow<List<Track>> = safePrefsData.map { prefs ->
         decodeTrackList(prefs[Keys.CUSTOM_FLASH_CARD_TRACKS_JSON])
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
-    suspend fun saveCustomFlashCardTracks(tracks: List<Track>) {
+    suspend fun saveCustomFlashCardTracks(tracks: List<Track>) = withContext(Dispatchers.IO) {
         val trimmed = tracks.distinctBy { it.id }.take(15)
         val encoded = json.encodeToString(trimmed)
         context.dataStore.edit { it[Keys.CUSTOM_FLASH_CARD_TRACKS_JSON] = encoded }
+    }
+
+    val savedAlbumsFlow: Flow<List<AlbumCollection>> = safePrefsData.map { prefs ->
+        decodeAlbumList(prefs[Keys.SAVED_ALBUMS_JSON])
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    suspend fun toggleSaveAlbum(album: AlbumCollection): Boolean = withContext(Dispatchers.IO) {
+        var nowSaved = false
+        context.dataStore.edit { prefs ->
+            val current = decodeAlbumList(prefs[Keys.SAVED_ALBUMS_JSON])
+            val exists = current.any {
+                it.id == album.id || it.title.equals(album.title, ignoreCase = true)
+            }
+            val updated = if (exists) {
+                nowSaved = false
+                current.filterNot {
+                    it.id == album.id || it.title.equals(album.title, ignoreCase = true)
+                }
+            } else {
+                nowSaved = true
+                (listOf(album) + current).distinctBy { it.title.lowercase() }.take(40)
+            }
+            prefs[Keys.SAVED_ALBUMS_JSON] = json.encodeToString(updated)
+        }
+        nowSaved
     }
 
     val selectedSingersFlow: Flow<List<String>> = safePrefsData.map { prefs ->
@@ -189,29 +221,29 @@ class PreferencesRepository(private val context: Context) {
         } else {
             raw.split("|").map { it.trim() }.filter { it.isNotBlank() }
         }
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
-    suspend fun saveSelectedSingers(singers: List<String>) {
+    suspend fun saveSelectedSingers(singers: List<String>) = withContext(Dispatchers.IO) {
         val clean = singers.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(10)
         context.dataStore.edit { it[Keys.SELECTED_SINGERS] = clean.joinToString("|") }
     }
 
     val savedSessionFlow: Flow<SavedPlaybackSession> = safeSessionPrefsData.map { prefs ->
         decodeSession(prefs[Keys.SAVED_SESSION_JSON])
-    }.distinctUntilChanged()
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
 
-    suspend fun getSavedSessionOnce(): SavedPlaybackSession {
+    suspend fun getSavedSessionOnce(): SavedPlaybackSession = withContext(Dispatchers.IO) {
         val fromSessionStore = runCatching { safeSessionPrefsData.first()[Keys.SAVED_SESSION_JSON] }.getOrNull()
         if (!fromSessionStore.isNullOrBlank()) {
-            return decodeSession(fromSessionStore)
+            return@withContext decodeSession(fromSessionStore)
         }
         val legacyRaw = runCatching { safePrefsData.first()[Keys.SAVED_SESSION_JSON] }.getOrNull()
-        return decodeSession(legacyRaw)
+        decodeSession(legacyRaw)
     }
 
-    suspend fun getSettingsOnce(): AmusicSettings = settingsFlow.first()
+    suspend fun getSettingsOnce(): AmusicSettings = withContext(Dispatchers.IO) { settingsFlow.first() }
 
-    suspend fun savePlaybackSession(session: SavedPlaybackSession) {
+    suspend fun savePlaybackSession(session: SavedPlaybackSession) = withContext(Dispatchers.IO) {
         val trimmedQueue = session.queue.take(60)
         val clampedIdx = if (trimmedQueue.isEmpty()) -1 else session.currentIndex.coerceIn(0, trimmedQueue.lastIndex)
         val normalized = session.copy(queue = trimmedQueue, currentIndex = clampedIdx)
@@ -225,7 +257,7 @@ class PreferencesRepository(private val context: Context) {
         lastPlaylistId: Long? = null,
         lastPlaylistName: String? = null,
         lastCuratedId: String? = null
-    ) {
+    ) = withContext(Dispatchers.IO) {
         context.sessionDataStore.edit { prefs ->
             val current = decodeSession(prefs[Keys.SAVED_SESSION_JSON])
             val updated = current.copy(
@@ -254,6 +286,12 @@ class PreferencesRepository(private val context: Context) {
     private fun decodeTrackList(raw: String?): List<Track> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<Track>>(raw) }
+            .getOrDefault(emptyList())
+    }
+
+    private fun decodeAlbumList(raw: String?): List<AlbumCollection> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<AlbumCollection>>(raw) }
             .getOrDefault(emptyList())
     }
 

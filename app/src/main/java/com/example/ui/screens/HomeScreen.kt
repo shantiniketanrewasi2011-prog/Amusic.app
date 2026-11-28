@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -16,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,15 +29,19 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.List
+import androidx.compose.material.icons.filled.Album
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
@@ -59,6 +68,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -81,6 +92,7 @@ import com.example.ui.components.TrackListItem
 import com.example.ui.theme.SyneFontFamily
 import com.example.ui.viewmodel.FeedUiState
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HomeScreen(
     moodChips: List<String>,
@@ -92,7 +104,10 @@ fun HomeScreen(
     recentHistory: List<Track>,
     personalizedSongs: List<Track> = emptyList(),
     personalizedAlbums: List<AlbumCollection> = emptyList(),
-    personalizedSubtitle: String = "Personalized picks for you",
+    personalizedSubtitle: String = "TinyFish AI · Tailored mixes & albums as you listen",
+    autoTasteBadge: String = "TinyFish AI Mix",
+    savedAlbumIds: Set<String> = emptySet(),
+    onToggleSaveAlbum: (AlbumCollection) -> Unit = {},
     customFlashCardTracks: List<Track> = emptyList(),
     similarShelves: List<com.example.model.SimilarShelf> = emptyList(),
     currentTrackId: String?,
@@ -100,6 +115,7 @@ fun HomeScreen(
     downloadingIds: Set<String>,
     onSelectMood: (String) -> Unit,
     onRetry: () -> Unit,
+    onRefreshHome: () -> Unit = onRetry,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onAddToQueue: (Track) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
@@ -118,7 +134,18 @@ fun HomeScreen(
 ) {
     var showReplayBanner by rememberSaveable { mutableStateOf(true) }
     var expandAllTrending by rememberSaveable { mutableStateOf(false) }
+    var showAlbumsAsGrid by rememberSaveable { mutableStateOf(false) }
     var selectedAlbum by remember { mutableStateOf<AlbumCollection?>(null) }
+
+    val greetingData = remember {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        when (hour) {
+            in 5..11 -> "Good morning" to "Fresh morning acoustics & mixes"
+            in 12..16 -> "Afternoon flow" to "Upbeat Bollywood, hip-hop & grooves"
+            in 17..20 -> "Evening vibes" to "Smooth sunset melodies & classics"
+            else -> "Late night mix" to "Deep bass, lo-fi & midnight acoustic"
+        }
+    }
 
     val moodTracks = (moodFeed as? FeedUiState.Success)?.tracks.orEmpty()
     val displayCardTracks = remember(customFlashCardTracks, trendingSongs, newReleases, moodTracks) {
@@ -142,24 +169,72 @@ fun HomeScreen(
         curatedPlaylists.filter { it.category == "HINDI_HITS" }
     }
 
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val ambientWashBrush = remember(primaryColor, tertiaryColor, backgroundColor) {
+        Brush.verticalGradient(
+            listOf(
+                primaryColor.copy(alpha = 0.22f),
+                tertiaryColor.copy(alpha = 0.09f),
+                backgroundColor
+            )
+        )
+    }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
+        val isExpandedTablet = maxWidth >= 840.dp
+        val hPad = if (isWide) 24.dp else 16.dp
+        val quickPicksColumns = if (isExpandedTablet) 3 else 2
+        val albumGridColumns = when {
+            isExpandedTablet -> 4
+            isWide -> 3
+            else -> 2
+        }
+        val bottomPad = if (isWide) 40.dp else 188.dp
 
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("home_screen"),
-            contentPadding = PaddingValues(bottom = 188.dp)
+            contentPadding = PaddingValues(bottom = bottomPad)
         ) {
-            // Top Bar — clean responsive actions (never clips on narrow portrait screens)
+            // Top Bar + Ambient Dual-Aura Header Wash
             item(key = "home_top_bar", contentType = "top_bar") {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .background(ambientWashBrush)
+                        .drawBehind {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(primaryColor.copy(alpha = 0.22f), Color.Transparent),
+                                    center = Offset(size.width * 0.14f, size.height * 0.2f),
+                                    radius = size.width * 0.55f
+                                ),
+                                radius = size.width * 0.55f,
+                                center = Offset(size.width * 0.14f, size.height * 0.2f)
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(tertiaryColor.copy(alpha = 0.16f), Color.Transparent),
+                                    center = Offset(size.width * 0.88f, size.height * 0.35f),
+                                    radius = size.width * 0.48f
+                                ),
+                                radius = size.width * 0.48f,
+                                center = Offset(size.width * 0.88f, size.height * 0.35f)
+                            )
+                        }
                 ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(start = hPad, end = if (isWide) 18.dp else 10.dp, top = 4.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
@@ -270,13 +345,70 @@ fun HomeScreen(
                             }
                         }
                     }
+                    }
+
+                    // Dynamic Creative Greeting Line + Fresh Mix Button (YouTube Music / Spotify vibe)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = hPad, end = hPad, top = 2.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = greetingData.first,
+                                style = MaterialTheme.typography.headlineMedium.copy(
+                                    fontFamily = SyneFontFamily,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = greetingData.second,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)),
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onRefreshHome)
+                                .testTag("home_refresh_mix_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = "Refresh fresh suggestions",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Fresh Mix",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
                 }
             }
 
             // Mood Filter Chips Row + Quick Portrait Shortcuts
             item(key = "home_mood_chips", contentType = "mood_chips") {
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(moodChips, key = { it }) { mood ->
@@ -298,7 +430,7 @@ fun HomeScreen(
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    contentPadding = PaddingValues(horizontal = hPad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     item(key = "shortcut_cards") {
@@ -361,17 +493,20 @@ fun HomeScreen(
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            // Spotify-style 2-Column Quick Picks Grid
+            // Spotify-style Responsive 2-Col (Phone) / 3-Col (Tablet) Quick Picks Grid
             if (quickPicks.size >= 2) {
-                item {
+                item(key = "home_quick_picks", contentType = "quick_picks") {
+                    val quickRows = remember(quickPicks, quickPicksColumns) {
+                        quickPicks.chunked(quickPicksColumns)
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(horizontal = hPad)
                             .testTag("spotify_quick_picks_grid"),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        quickPicks.chunked(2).forEach { rowTracks ->
+                        quickRows.forEach { rowTracks ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -379,55 +514,96 @@ fun HomeScreen(
                                 rowTracks.forEach { track ->
                                     val isCurrent = track.id == currentTrackId
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
+                                        shape = RoundedCornerShape(12.dp),
                                         color = if (isCurrent) {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.52f)
+                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.56f)
                                         } else {
-                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f)
+                                            MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f)
                                         },
+                                        border = BorderStroke(
+                                            width = if (isCurrent) 1.dp else 0.65.dp,
+                                            color = if (isCurrent) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                            } else {
+                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                                            }
+                                        ),
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(56.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onPlayTrack(track, quickPicks) }
+                                            .height(58.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .combinedClickable(
+                                                onClick = { onPlayTrack(track, quickPicks) },
+                                                onLongClick = { onOpenTrackOptions(track) }
+                                            )
+                                            .testTag("quick_pick_${track.id}")
                                     ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             ArtworkImage(
                                                 artworkUrl = track.artworkUrl,
                                                 contentDescription = track.title,
-                                                modifier = Modifier.size(56.dp),
+                                                modifier = Modifier.size(58.dp),
                                                 cornerRadius = 0.dp,
                                                 maxSizePx = 192
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = track.title,
-                                                style = MaterialTheme.typography.labelLarge.copy(
-                                                    fontWeight = FontWeight.SemiBold
-                                                ),
-                                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = track.title,
+                                                    style = MaterialTheme.typography.labelLarge.copy(
+                                                        fontWeight = FontWeight.SemiBold
+                                                    ),
+                                                    color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = track.artist,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            if (isCurrent) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.GraphicEq,
+                                                    contentDescription = "Now playing",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .padding(horizontal = 2.dp)
+                                                        .size(15.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onOpenTrackOptions(track) },
                                                 modifier = Modifier
-                                                    .weight(1f)
-                                                    .padding(end = 8.dp)
-                                            )
+                                                    .minimumInteractiveComponentSize()
+                                                    .testTag("quick_pick_more_${track.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MoreVert,
+                                                    contentDescription = "Options for ${track.title}",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
-                                if (rowTracks.size == 1) {
+                                repeat(quickPicksColumns - rowTracks.size) {
                                     Spacer(modifier = Modifier.weight(1f))
                                 }
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
                 }
             }
 
             // 2026 REPLAY Banner
             if (showReplayBanner) {
-                item {
+                item(key = "home_replay_banner", contentType = "replay_banner") {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -499,16 +675,18 @@ fun HomeScreen(
                         isWide = isWide,
                         onPlayTrack = onPlayTrack,
                         onToggleFavorite = onToggleFavorite,
-                        onOpenCustomizeCards = onOpenCustomizeCards
+                        onOpenCustomizeCards = onOpenCustomizeCards,
+                        onOpenTrackOptions = onOpenTrackOptions
                     )
                     Spacer(modifier = Modifier.height(14.dp))
                 }
             }
 
             // TinyFish AI Mood Reader Entry Card
-            item {
+            item(key = "home_ai_mood_entry", contentType = "ai_entry") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 2.dp)
@@ -562,12 +740,344 @@ fun HomeScreen(
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
             }
 
-            // Dynamic "Similar to <Singer>" Horizontal Shelves (Echo Music Screenshots 1 & 2 style)
+            // Automatic TinyFish AI "MORE LIKE WHAT YOU LISTEN TO" (updates live as user plays music)
+            if (personalizedSongs.isNotEmpty()) {
+                item(key = "home_auto_ai_mix", contentType = "auto_ai_mix") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "MORE LIKE WHAT YOU LISTEN TO",
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.tertiaryContainer
+                                    ) {
+                                        Text(
+                                            text = autoTasteBadge,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = personalizedSubtitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AssistChip(
+                            onClick = { personalizedSongs.firstOrNull()?.let { onPlayTrack(it, personalizedSongs) } },
+                            leadingIcon = {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Play Mix", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("home_ai_play_all")
+                        )
+                        AssistChip(
+                            onClick = { onShufflePlay(personalizedSongs) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                            },
+                            label = { Text("Shuffle Like This", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.testTag("home_ai_shuffle")
+                        )
+                    }
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.testTag("home_auto_ai_row")
+                    ) {
+                        items(personalizedSongs, key = { "auto_ai_${it.id}" }, contentType = { "track_card" }) { track ->
+                            TrackCardHorizontal(
+                                track = track,
+                                isCurrentTrack = track.id == currentTrackId,
+                                onClick = { onPlayTrack(track, personalizedSongs) },
+                                onMoreClick = { onOpenTrackOptions(track) }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+
+            // Spotify / JioSaavn / Apple Music Style Albums Section (Featured Spotlight + Row/Grid Toggle)
+            if (personalizedAlbums.isNotEmpty()) {
+                item(key = "home_albums_section", contentType = "album_section") {
+                    val spotlightAlbum = personalizedAlbums.firstOrNull()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = hPad, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Album,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = "ALBUMS FOR YOU",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Spotify, JioSaavn & Apple Music style releases",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { showAlbumsAsGrid = !showAlbumsAsGrid },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("home_albums_view_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (showAlbumsAsGrid) Icons.AutoMirrored.Filled.List else Icons.Filled.GridView,
+                                contentDescription = if (showAlbumsAsGrid) "Switch albums to horizontal row" else "Switch albums to grid view",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    // Featured Spotlight Album Banner
+                    if (spotlightAlbum != null) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = 6.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { selectedAlbum = spotlightAlbum }
+                                .testTag("home_featured_album_card")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .background(
+                                        Brush.horizontalGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
+                                                Color.Transparent
+                                            )
+                                        )
+                                    )
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ArtworkImage(
+                                    artworkUrl = spotlightAlbum.artworkUrl,
+                                    contentDescription = spotlightAlbum.title,
+                                    modifier = Modifier.size(72.dp),
+                                    cornerRadius = 12.dp,
+                                    maxSizePx = 256
+                                )
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    ) {
+                                        Text(
+                                            text = "FEATURED ALBUM · ${spotlightAlbum.year}",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = spotlightAlbum.title,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${spotlightAlbum.artist} · ${spotlightAlbum.tracks.size} songs",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            spotlightAlbum.tracks.firstOrNull()?.let { first ->
+                                                onPlayTrack(first, spotlightAlbum.tracks)
+                                            }
+                                        }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = "Play ${spotlightAlbum.title}",
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (showAlbumsAsGrid) {
+                        val albumRows = remember(personalizedAlbums, albumGridColumns) {
+                            personalizedAlbums.chunked(albumGridColumns)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = hPad, vertical = 4.dp)
+                                .testTag("home_albums_grid"),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            albumRows.forEach { rowAlbums ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    rowAlbums.forEach { album ->
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { selectedAlbum = album }
+                                        ) {
+                                            Column(modifier = Modifier.padding(10.dp)) {
+                                                ArtworkImage(
+                                                    artworkUrl = album.artworkUrl,
+                                                    contentDescription = album.title,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .height(if (isWide) 152.dp else 132.dp),
+                                                    cornerRadius = 12.dp,
+                                                    maxSizePx = 360
+                                                )
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Text(
+                                                    text = album.title,
+                                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = "${album.year} · ${album.artist}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    repeat(albumGridColumns - rowAlbums.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = if (isWide) 20.dp else 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.testTag("home_albums_row")
+                        ) {
+                            items(personalizedAlbums, key = { "alb_${it.id}" }, contentType = { "album_card" }) { album ->
+                                AlbumCardHorizontal(
+                                    album = album,
+                                    onClick = { selectedAlbum = album }
+                                )
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(14.dp))
+                }
+            }
+
+            // Dynamic "Similar to <Singer>" Horizontal Shelves
             if (similarShelves.isNotEmpty()) {
-                items(similarShelves, key = { "shelf_${it.seedId}" }) { shelf ->
+                items(similarShelves, key = { "shelf_${it.seedId}" }, contentType = { "similar_shelf" }) { shelf ->
                     Spacer(modifier = Modifier.height(4.dp))
                     EchoSectionHeader(
                         title = "SIMILAR TO ${shelf.seedLabel.uppercase()}",
@@ -579,11 +1089,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.testTag("similar_shelf_${shelf.seedId}")
                     ) {
-                        items(shelf.tracks, key = { "shelf_track_${shelf.seedId}_${it.id}" }) { track ->
+                        items(shelf.tracks, key = { "shelf_track_${shelf.seedId}_${it.id}" }, contentType = { "track_card" }) { track ->
                             TrackCardHorizontal(
                                 track = track,
                                 isCurrentTrack = track.id == currentTrackId,
-                                onClick = { onPlayTrack(track, shelf.tracks) }
+                                onClick = { onPlayTrack(track, shelf.tracks) },
+                                onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
                     }
@@ -591,9 +1102,9 @@ fun HomeScreen(
                 }
             }
 
-            // Dedicated ALL TRENDING SONGS Section (requested explicitly by user!)
+            // Dedicated ALL TRENDING SONGS Section
             if (trendingSongs.isNotEmpty()) {
-                item {
+                item(key = "home_trending_header", contentType = "trending_section") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -672,7 +1183,8 @@ fun HomeScreen(
                                 TrackCardHorizontal(
                                     track = track,
                                     isCurrentTrack = track.id == currentTrackId,
-                                    onClick = { onPlayTrack(track, trendingSongs) }
+                                    onClick = { onPlayTrack(track, trendingSongs) },
+                                    onMoreClick = { onOpenTrackOptions(track) }
                                 )
                             }
                         }
@@ -701,7 +1213,7 @@ fun HomeScreen(
 
             // BAND BAAJA BARAAT / THROWBACK TO THE OG ERAS OF MUSIC
             if (throwbackPlaylists.isNotEmpty()) {
-                item {
+                item(key = "home_throwback", contentType = "curated_row") {
                     EchoSectionHeader(
                         title = "GET READY! SHAADI SEASON IS UPON US ✨",
                         subtitle = "BAND BAAJA BARAAT & OG ERAS",
@@ -711,7 +1223,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(throwbackPlaylists, key = { it.id }) { pl ->
+                        items(throwbackPlaylists, key = { it.id }, contentType = { "curated_card" }) { pl ->
                             CuratedPlaylistCard(
                                 playlist = pl,
                                 onClick = { onOpenCuratedPlaylist(pl) }
@@ -724,7 +1236,7 @@ fun HomeScreen(
 
             // NEW RELEASES
             if (newReleases.isNotEmpty()) {
-                item {
+                item(key = "home_new_releases", contentType = "new_releases_row") {
                     EchoSectionHeader(
                         title = "NEW RELEASES",
                         subtitle = "Fresh Bollywood & Punjabi Drops",
@@ -734,11 +1246,12 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(newReleases, key = { "nr_${it.id}" }) { track ->
+                        items(newReleases, key = { "nr_${it.id}" }, contentType = { "track_card" }) { track ->
                             TrackCardHorizontal(
                                 track = track,
                                 isCurrentTrack = track.id == currentTrackId,
-                                onClick = { onPlayTrack(track, newReleases) }
+                                onClick = { onPlayTrack(track, newReleases) },
+                                onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
                     }
@@ -748,7 +1261,7 @@ fun HomeScreen(
 
             // HINDI HITS (Spotify-style Bollywood Playlists)
             if (hindiHitPlaylists.isNotEmpty()) {
-                item {
+                item(key = "home_hindi_hits", contentType = "curated_row") {
                     EchoSectionHeader(
                         title = "HINDI HITS",
                         subtitle = "Spotify-style Bollywood & Punjabi mixes",
@@ -758,7 +1271,7 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(hindiHitPlaylists, key = { it.id }) { pl ->
+                        items(hindiHitPlaylists, key = { it.id }, contentType = { "curated_card" }) { pl ->
                             CuratedPlaylistCard(
                                 playlist = pl,
                                 onClick = { onOpenCuratedPlaylist(pl) }
@@ -771,7 +1284,7 @@ fun HomeScreen(
 
             // Recently Played Carousel
             if (recentHistory.isNotEmpty()) {
-                item {
+                item(key = "home_recent_history", contentType = "recent_row") {
                     EchoSectionHeader(
                         title = "RECENTLY PLAYED",
                         subtitle = "Jump right back in",
@@ -781,11 +1294,12 @@ fun HomeScreen(
                         contentPadding = PaddingValues(horizontal = 12.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(recentHistory.take(10), key = { "rec_${it.id}" }) { track ->
+                        items(recentHistory.take(10), key = { "rec_${it.id}" }, contentType = { "track_card" }) { track ->
                             TrackCardHorizontal(
                                 track = track,
                                 isCurrentTrack = track.id == currentTrackId,
-                                onClick = { onPlayTrack(track, recentHistory) }
+                                onClick = { onPlayTrack(track, recentHistory) },
+                                onMoreClick = { onOpenTrackOptions(track) }
                             )
                         }
                     }
@@ -794,7 +1308,7 @@ fun HomeScreen(
             }
 
             // Playable Mood Tracks Feed
-            item {
+            item(key = "home_mood_header", contentType = "section_header") {
                 EchoSectionHeader(
                     title = if (selectedMood == "All") "BOLLYWOOD & TRENDING SONGS" else "${selectedMood.uppercase()} MIX",
                     subtitle = "Tap any song to stream HD audio or switch to video",
@@ -853,63 +1367,17 @@ fun HomeScreen(
                 }
             }
 
-            // Spotify-style Albums For You Carousel (personalized per device)
-            if (personalizedAlbums.isNotEmpty()) {
-                item(key = "home_albums_section", contentType = "album_section") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    EchoSectionHeader(
-                        title = "ALBUMS FOR YOU",
-                        subtitle = "Albums curated from what this device listens to",
-                        onClickArrow = null
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.testTag("home_albums_row")
-                    ) {
-                        items(personalizedAlbums, key = { "alb_${it.id}" }, contentType = { "album_card" }) { album ->
-                            AlbumCardHorizontal(
-                                album = album,
-                                onClick = { selectedAlbum = album }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Spotify-style Suggested Songs For You (personalized per device listening taste)
-            if (personalizedSongs.isNotEmpty()) {
-                item(key = "home_suggested_header", contentType = "section_header") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    EchoSectionHeader(
-                        title = "SUGGESTED FOR YOU",
-                        subtitle = personalizedSubtitle,
-                        onClickArrow = { personalizedSongs.firstOrNull()?.let { onPlayTrack(it, personalizedSongs) } }
-                    )
-                }
-                items(personalizedSongs, key = { "sug_${it.id}" }, contentType = { "track_row" }) { track ->
-                    Box(modifier = Modifier.padding(horizontal = 8.dp)) {
-                        TrackListItem(
-                            track = track,
-                            isCurrentTrack = track.id == currentTrackId,
-                            isPlaying = isPlaying,
-                            isDownloading = track.id in downloadingIds,
-                            onClick = { onPlayTrack(track, personalizedSongs) },
-                            onFavoriteClick = { onToggleFavorite(track) },
-                            onAddToQueue = { onAddToQueue(track) },
-                            onMoreClick = { onOpenTrackOptions(track) }
-                        )
-                    }
-                }
-            }
         }
 
         selectedAlbum?.let { album ->
+            val isSaved = album.id in savedAlbumIds || album.title.trim().lowercase() in savedAlbumIds
             AlbumDetailSheet(
                 album = album,
                 currentTrackId = currentTrackId,
                 isPlaying = isPlaying,
                 downloadingIds = downloadingIds,
+                isSaved = isSaved,
+                onToggleSaveAlbum = onToggleSaveAlbum,
                 onDismiss = { selectedAlbum = null },
                 onPlayTrack = { track, queue -> onPlayTrack(track, queue) },
                 onShufflePlay = onShufflePlay,

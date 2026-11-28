@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Base64
+import com.example.model.AlbumCollection
 import com.example.model.AudioQualityTier
 import com.example.model.Track
 import com.example.model.TrackSource
@@ -76,6 +77,54 @@ object JioSaavnHelper {
         combined.distinctBy { it.id }.take(limit)
     }.getOrDefault(emptyList())
 
+    fun searchAlbums(query: String, limit: Int = 10): List<AlbumCollection> = runCatching {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val url = "https://www.jiosaavn.com/api.php?__call=search.getAlbumResults&_format=json&_marker=0&cc=in&includeMetaTags=1&q=$encoded&n=$limit"
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/126.0.0.0 Mobile Safari/537.36")
+            .header("Accept", "application/json, text/plain, */*")
+            .build()
+
+        NetworkModule.okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@runCatching emptyList()
+            val raw = response.body?.string().orEmpty()
+            val jsonStart = raw.indexOf('{')
+            if (jsonStart < 0) return@runCatching emptyList()
+            val root = JSONObject(raw.substring(jsonStart))
+            val results = root.optJSONArray("results") ?: return@runCatching emptyList()
+            (0 until results.length()).mapNotNull { i ->
+                val obj = results.optJSONObject(i) ?: return@mapNotNull null
+                val albumId = obj.optString("id").ifBlank { obj.optString("albumid") }
+                if (albumId.isBlank()) return@mapNotNull null
+                val rawTitle = obj.optString("title").ifBlank { obj.optString("name") }
+                if (rawTitle.isBlank()) return@mapNotNull null
+                val title = decodeHtmlEntities(rawTitle)
+                val artist = decodeHtmlEntities(
+                    obj.optString("artist")
+                        .ifBlank { obj.optJSONObject("more_info")?.optString("artist_name").orEmpty() }
+                        .ifBlank { "Bollywood" }
+                )
+                val year = obj.optString("year").ifBlank { "2024" }
+                val image = obj.optString("image")
+                    .replace("150x150", "500x500")
+                    .replace("50x50", "500x500")
+                    .replace("http://", "https://")
+                    .takeIf { it.startsWith("https://") }
+                val albumSongs = searchFullLengthSongs(title, limit = 8)
+                AlbumCollection(
+                    id = "saavn_album_$albumId",
+                    title = title,
+                    artist = artist,
+                    year = year,
+                    tracks = albumSongs,
+                    artworkUrl = image ?: albumSongs.firstOrNull()?.artworkUrl,
+                    genre = "Bollywood"
+                )
+            }
+        }
+    }.getOrDefault(emptyList())
+
     private fun parseSaavnSongsArray(results: JSONArray): List<Track> {
         val list = mutableListOf<Track>()
         for (i in 0 until results.length()) {
@@ -125,11 +174,16 @@ object JioSaavnHelper {
             ?: moreInfo?.optString("duration")?.toLongOrNull()
             ?: 0L
 
-        val artwork = optString("image")
+        val rawImage = optString("image")
+            .ifBlank { moreInfo?.optString("image").orEmpty() }
+            .ifBlank { moreInfo?.optString("album_url").orEmpty() }
+            .trim()
+
+        val artwork = rawImage
             .replace("150x150", "500x500")
             .replace("50x50", "500x500")
             .replace("http://", "https://")
-            .takeIf { it.isNotBlank() }
+            .takeIf { it.startsWith("https://") && !it.contains("default", ignoreCase = true) }
 
         return Track(
             id = "saavn_$id",
@@ -185,10 +239,73 @@ object JioSaavnHelper {
 
 object YouTubeLookupHelper {
     private val videoIdRegex = Regex(""""videoId":"([a-zA-Z0-9_-]{11})"""")
+    private val watchIdRegex = Regex("""(?:watch\?v=|/videos/)([a-zA-Z0-9_-]{11})""")
 
     fun findBestVideoId(query: String): String? = findCandidateVideoIds(query, limit = 1).firstOrNull()
 
-    fun findCandidateVideoIds(query: String, limit: Int = 3): List<String> = runCatching {
+    fun findCandidateVideoIds(query: String, limit: Int = 5): List<String> {
+        val scraped = scrapeYouTubeSearchIds(query, limit = (limit * 2).coerceAtLeast(6))
+        if (scraped.isNotEmpty()) return scraped.take(limit)
+        return searchPipedVideoIds(query, limit = limit)
+    }
+
+    fun findVerifiedEmbeddableVideoIds(queries: List<String>, limit: Int = 5): List<String> {
+        val allCandidates = LinkedHashSet<String>()
+        for (q in queries) {
+            if (q.isBlank()) continue
+            val ids = scrapeYouTubeSearchIds(q, limit = (limit * 2).coerceAtLeast(6))
+            if (ids.isNotEmpty()) {
+                allCandidates.addAll(ids)
+                break
+            }
+        }
+        if (allCandidates.isEmpty()) {
+            for (q in queries) {
+                if (q.isBlank()) continue
+                val piped = searchPipedVideoIds(q, limit = limit)
+                if (piped.isNotEmpty()) {
+                    allCandidates.addAll(piped)
+                    break
+                }
+            }
+        }
+        return allCandidates.take(limit).toList()
+    }
+
+    fun isYouTubeEmbeddable(videoId: String): Boolean = runCatching {
+        if (videoId.length != 11) return@runCatching false
+        val url = "https://www.youtube.com/embed/$videoId"
+        val request = Request.Builder()
+            .url(url)
+            .header(
+                "User-Agent",
+                "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+            )
+            .build()
+
+        NetworkModule.okHttpClient.newCall(request).execute().use { response ->
+            if (!response.isSuccessful) return@use true
+            val html = response.body?.string().orEmpty()
+            if (html.contains("Video unavailable", ignoreCase = true) || html.contains("\"playableInEmbed\":false")) {
+                false
+            } else {
+                true
+            }
+        }
+    }.getOrDefault(true)
+
+    internal fun parseEmbeddableHtml(html: String): Boolean {
+        if (html.isBlank()) return false
+        val blocked = html.contains("\"status\":\"ERROR\"") ||
+            html.contains("\"status\":\"UNPLAYABLE\"") ||
+            html.contains("\"status\":\"LOGIN_REQUIRED\"") ||
+            html.contains("\"playableInEmbed\":false") ||
+            html.contains("Video unavailable", ignoreCase = true)
+        if (blocked) return false
+        return html.contains("\"playableInEmbed\":true") || html.contains("\"status\":\"OK\"")
+    }
+
+    private fun scrapeYouTubeSearchIds(query: String, limit: Int): List<String> = runCatching {
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val url = "https://www.youtube.com/results?search_query=$encoded"
         val request = Request.Builder()
@@ -221,5 +338,32 @@ object YouTubeLookupHelper {
                     .toList()
             }
         }
+    }.getOrDefault(emptyList())
+
+    private fun searchPipedVideoIds(query: String, limit: Int): List<String> = runCatching {
+        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+        val endpoints = listOf(
+            "https://pipedapi.kavin.rocks/search?q=$encoded&filter=videos",
+            "https://pipedapi.tokhmi.xyz/search?q=$encoded&filter=videos"
+        )
+        for (endpoint in endpoints) {
+            val req = Request.Builder()
+                .url(endpoint)
+                .header("Accept", "application/json")
+                .build()
+            val ids = runCatching {
+                NetworkModule.okHttpClient.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use emptyList()
+                    val body = resp.body?.string().orEmpty()
+                    val arr = JSONObject(body).optJSONArray("items") ?: return@use emptyList()
+                    (0 until arr.length()).mapNotNull { idx ->
+                        val url = arr.optJSONObject(idx)?.optString("url").orEmpty()
+                        watchIdRegex.find(url)?.groupValues?.getOrNull(1)
+                    }.distinct().take(limit)
+                }
+            }.getOrDefault(emptyList())
+            if (ids.isNotEmpty()) return@runCatching ids
+        }
+        emptyList()
     }.getOrDefault(emptyList())
 }

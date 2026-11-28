@@ -55,7 +55,8 @@ data class MoodReadingResult(
     val moodSummary: String,
     val playlistTitle: String,
     val searchQueries: List<String>,
-    val tracks: List<Track> = emptyList()
+    val tracks: List<Track> = emptyList(),
+    val albums: List<AlbumCollection> = emptyList()
 )
 
 data class SongDnaResult(
@@ -223,12 +224,14 @@ data class ActiveUpdateBanner(
     val sourceLabel: String = "New Version"
 )
 
+@Serializable
 data class AlbumCollection(
     val id: String,
     val title: String,
     val artist: String,
     val artworkUrl: String?,
     val subtitle: String = "Album",
+    val year: String = "",
     val tracks: List<Track> = emptyList()
 )
 

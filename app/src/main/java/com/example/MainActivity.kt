@@ -15,9 +15,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,8 +80,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -110,6 +110,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -123,15 +124,19 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.example.model.ActiveUpdateBanner
+import com.example.model.AlbumCollection
 import com.example.model.EqualizerPreset
 import com.example.model.PlayerContentMode
 import com.example.model.Track
 import com.example.ui.components.AddToPlaylistDialog
+import com.example.ui.components.AlbumDetailSheet
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.CustomizeFlashCardsSheet
 import com.example.ui.components.HdSoundStudioSheet
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.SpotifyTabletSidebar
+import com.example.ui.components.TabletSidebarNavItem
 import com.example.ui.components.TrackOptionsSheet
 import com.example.ui.components.WelcomeSplashOverlay
 import com.example.ui.components.formatDurationSec
@@ -149,7 +154,11 @@ import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.WrappedScreen
 import com.example.ui.theme.AmusicTheme
 import com.example.ui.viewmodel.AmusicViewModel
+import com.example.ui.viewmodel.LyricsTranslationUiState
+import com.example.ui.viewmodel.LyricsUiState
 import com.example.ui.viewmodel.SongDnaUiState
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private data class TopNavItem(
     val label: String,
@@ -208,40 +217,24 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     val snackbarHostState = remember { SnackbarHostState() }
 
     val settings by viewModel.settings.collectAsStateWithLifecycle()
-    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
-    val activeEqPreset by viewModel.activeEqualizerPreset.collectAsStateWithLifecycle()
-    val hdConfig by viewModel.hdAudioConfig.collectAsStateWithLifecycle()
-    val audioDiagnostics by viewModel.audioDiagnostics.collectAsStateWithLifecycle()
-    val selectedMood by viewModel.selectedMood.collectAsStateWithLifecycle()
-    val moodFeed by viewModel.moodFeed.collectAsStateWithLifecycle()
-    val newReleases by viewModel.newReleases.collectAsStateWithLifecycle()
-    val trendingSongs by viewModel.trendingSongs.collectAsStateWithLifecycle()
-    val curatedPlaylists by viewModel.curatedPlaylists.collectAsStateWithLifecycle()
-    val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
-    val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
-    val searchFeed by viewModel.searchFeed.collectAsStateWithLifecycle()
-    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
-    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
-    val favorites by viewModel.favorites.collectAsStateWithLifecycle()
-    val downloads by viewModel.downloads.collectAsStateWithLifecycle()
-    val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+    val currentTrack by remember(viewModel) {
+        viewModel.playerState
+            .map { it.currentTrack }
+            .distinctUntilChanged { a, b -> a?.id == b?.id }
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val isPlaying by remember(viewModel) {
+        viewModel.playerState
+            .map { it.isPlaying }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val currentTrackId = currentTrack?.id
+    val hdAudioEnabled by remember(viewModel) {
+        viewModel.hdAudioConfig
+            .map { it.hdAudioEnabled }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = true)
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
-    val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
-    val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
-    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
-    val translationState by viewModel.translationState.collectAsStateWithLifecycle()
-    val moodUiState by viewModel.moodUiState.collectAsStateWithLifecycle()
-    val songDnaState by viewModel.songDnaState.collectAsStateWithLifecycle()
-    val listenTogetherRoom by viewModel.listenTogetherRoom.collectAsStateWithLifecycle()
-    val wrappedStats by viewModel.wrappedStats.collectAsStateWithLifecycle()
-    val adminUpdateConfig by viewModel.adminUpdateConfig.collectAsStateWithLifecycle()
     val activeUpdateBanner by viewModel.activeUpdateBanner.collectAsStateWithLifecycle()
-    val personalizedSongs by viewModel.personalizedSongs.collectAsStateWithLifecycle()
-    val personalizedAlbums by viewModel.personalizedAlbums.collectAsStateWithLifecycle()
-    val personalizedSubtitle by viewModel.personalizedSubtitle.collectAsStateWithLifecycle()
-    val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
-    val selectedSingers by viewModel.selectedSingers.collectAsStateWithLifecycle()
-    val similarShelves by viewModel.similarShelves.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     var isPlayerExpanded by rememberSaveable { mutableStateOf(false) }
@@ -261,6 +254,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     var showEqualizerDialog by remember { mutableStateOf(false) }
     var showTempoPitchDialog by remember { mutableStateOf(false) }
     var detailsTrack by remember { mutableStateOf<Track?>(null) }
+    var selectedAlbum by remember { mutableStateOf<AlbumCollection?>(null) }
 
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
 
@@ -337,8 +331,14 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         viewModel.consumeMessage()
     }
 
-    LaunchedEffect(playerState.errorMessage) {
-        val err = playerState.errorMessage ?: return@LaunchedEffect
+    val playerError by remember(viewModel) {
+        viewModel.playerState
+            .map { it.errorMessage }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = null)
+
+    LaunchedEffect(playerError) {
+        val err = playerError ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(err)
         viewModel.playbackController.clearError()
     }
@@ -435,7 +435,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val useNavigationRail = maxWidth >= 600.dp
+        val useTabletSidebar = maxWidth >= 600.dp
+        val sidebarWidth = if (maxWidth >= 900.dp) 276.dp else 248.dp
 
         Scaffold(
             snackbarHost = {
@@ -451,48 +452,62 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
-                if (useNavigationRail && !isPlayerExpanded) {
-                    NavigationRail(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                    ) {
-                        topNavItems.forEach { item ->
-                            val selected = currentDestination?.hasRoute(item.route::class) == true
-                            NavigationRailItem(
-                                selected = selected,
-                                onClick = { navigateTopLevel(item.route) },
-                                icon = {
-                                    Icon(
-                                        imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
-                                        contentDescription = item.label
-                                    )
-                                },
-                                label = { Text(item.label) },
-                                modifier = Modifier.testTag(item.testTag)
-                            )
-                        }
-                        NavigationRailItem(
-                            selected = currentDestination?.hasRoute(AmusicRoute.Settings::class) == true,
-                            onClick = { showMoreSheet = true },
-                            icon = { Icon(Icons.Filled.MoreHoriz, contentDescription = "More") },
-                            label = { Text("More") },
-                            modifier = Modifier.testTag("nav_more")
+                if (useTabletSidebar && !isPlayerExpanded) {
+                    val sidebarNavItems = topNavItems.map { item ->
+                        TabletSidebarNavItem(
+                            label = if (item.route == AmusicRoute.Library) "Your Library" else item.label,
+                            isSelected = currentDestination?.hasRoute(item.route::class) == true,
+                            selectedIcon = item.selectedIcon,
+                            unselectedIcon = item.unselectedIcon,
+                            testTag = item.testTag,
+                            onClick = { navigateTopLevel(item.route) }
                         )
                     }
+                    TabletSidebarOverlay(
+                        navItems = sidebarNavItems,
+                        isMoreSelected = currentDestination?.hasRoute(AmusicRoute.Settings::class) == true,
+                        onOpenMore = { showMoreSheet = true },
+                        viewModel = viewModel,
+                        favoriteIds = favoriteIds,
+                        sidebarWidth = sidebarWidth,
+                        onOpenPlayer = { isPlayerExpanded = true }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .width(1.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                    )
                 }
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .windowInsetsPadding(WindowInsets.statusBars)
                 ) {
                     NavHost(
                         navController = navController,
                         startDestination = AmusicRoute.Home
                     ) {
                         composable<AmusicRoute.Home> {
+                            val selectedMood by viewModel.selectedMood.collectAsStateWithLifecycle()
+                            val moodFeed by viewModel.moodFeed.collectAsStateWithLifecycle()
+                            val newReleases by viewModel.newReleases.collectAsStateWithLifecycle()
+                            val trendingSongs by viewModel.trendingSongs.collectAsStateWithLifecycle()
+                            val curatedPlaylists by viewModel.curatedPlaylists.collectAsStateWithLifecycle()
+                            val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+                            val personalizedSongs by viewModel.personalizedSongs.collectAsStateWithLifecycle()
+                            val personalizedAlbums by viewModel.personalizedAlbums.collectAsStateWithLifecycle()
+                            val personalizedSubtitle by viewModel.personalizedSubtitle.collectAsStateWithLifecycle()
+                            val autoTasteBadge by viewModel.autoTasteBadge.collectAsStateWithLifecycle()
+                            val savedAlbums by viewModel.savedAlbums.collectAsStateWithLifecycle()
+                            val savedAlbumKeys = remember(savedAlbums) {
+                                savedAlbums.flatMap { listOf(it.id, it.title.trim().lowercase()) }.toSet()
+                            }
+                            val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
+                            val similarShelves by viewModel.similarShelves.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+
                             HomeScreen(
                                 moodChips = viewModel.moodChips,
                                 selectedMood = selectedMood,
@@ -504,13 +519,17 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 personalizedSongs = personalizedSongs,
                                 personalizedAlbums = personalizedAlbums,
                                 personalizedSubtitle = personalizedSubtitle,
+                                autoTasteBadge = autoTasteBadge,
+                                savedAlbumIds = savedAlbumKeys,
+                                onToggleSaveAlbum = viewModel::toggleSaveAlbum,
                                 customFlashCardTracks = customFlashCardTracks,
                                 similarShelves = similarShelves,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onSelectMood = viewModel::selectMoodChip,
-                                onRetry = { viewModel.loadHomeDiscovery() },
+                                onRetry = { viewModel.loadHomeDiscovery(forceRefresh = true) },
+                                onRefreshHome = viewModel::refreshHomeDiscovery,
                                 onPlayTrack = { track, queue ->
                                     ensureNotificationPermission()
                                     viewModel.playTrack(track, queue)
@@ -540,13 +559,20 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         }
 
                         composable<AmusicRoute.Search> {
+                            val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+                            val searchFeed by viewModel.searchFeed.collectAsStateWithLifecycle()
+                            val searchAlbums by viewModel.searchAlbums.collectAsStateWithLifecycle()
+                            val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+
                             SearchScreen(
                                 query = searchQuery,
                                 searchFeed = searchFeed,
+                                searchAlbums = searchAlbums,
                                 recentSearches = recentSearches,
                                 provider = settings.catalogProvider,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onQueryChange = viewModel::onSearchQueryChanged,
                                 onSubmitSearch = viewModel::submitSearch,
@@ -565,16 +591,20 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     optionsPlaylistId = null
                                     optionsTrack = track
                                 },
+                                onOpenAlbum = { selectedAlbum = it },
                                 onShowMessage = viewModel::showMessage
                             )
                         }
 
                         composable<AmusicRoute.AiHub> {
+                            val moodUiState by viewModel.moodUiState.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+
                             AiHubScreen(
                                 moodUiState = moodUiState,
-                                currentTrack = playerState.currentTrack,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                currentTrack = currentTrack,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onReadMood = viewModel::readMoodWithAi,
                                 onSaveMoodPlaylist = viewModel::saveMoodMixAsPlaylist,
@@ -588,19 +618,31 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     optionsPlaylistId = null
                                     optionsTrack = track
                                 },
-                                onAnalyzeCurrentSongDna = { track -> openSongDna(track) }
+                                onAnalyzeCurrentSongDna = { track -> openSongDna(track) },
+                                onOpenAlbum = { selectedAlbum = it }
                             )
                         }
 
                         composable<AmusicRoute.Library> {
+                            val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+                            val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+                            val downloads by viewModel.downloads.collectAsStateWithLifecycle()
+                            val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+                            val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+                            val savedAlbums by viewModel.savedAlbums.collectAsStateWithLifecycle()
+                            val libraryAlbums by viewModel.libraryAlbums.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+
                             LibraryScreen(
                                 playlists = playlists,
                                 favorites = favorites,
                                 downloads = downloads,
                                 localTracks = localTracks,
                                 recentHistory = recentHistory,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                savedAlbums = savedAlbums,
+                                libraryAlbums = libraryAlbums,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onImportLocalUris = viewModel::importLocalFiles,
                                 onCreatePlaylistClick = { showCreatePlaylistDialog = true },
@@ -613,6 +655,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                         )
                                     )
                                 },
+                                onToggleSaveAlbum = viewModel::toggleSaveAlbum,
                                 onOpenWrapped = { navController.navigate(AmusicRoute.Wrapped) },
                                 onPlayTrack = { track, queue ->
                                     ensureNotificationPermission()
@@ -628,15 +671,24 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     optionsPlaylistId = null
                                     optionsTrack = track
                                 },
-                                onClearHistory = viewModel::clearListeningHistory
+                                onClearHistory = viewModel::clearListeningHistory,
+                                onOpenSearch = { navigateTopLevel(AmusicRoute.Search) }
                             )
                         }
 
                         composable<AmusicRoute.Settings> {
+                            val adminUpdateConfig by viewModel.adminUpdateConfig.collectAsStateWithLifecycle()
+                            val sleepTimer by remember(viewModel) {
+                                viewModel.playerState.map { it.activeSleepTimer }.distinctUntilChanged()
+                            }.collectAsStateWithLifecycle(initialValue = com.example.model.SleepTimerOption.OFF)
+                            val sleepRemaining by remember(viewModel) {
+                                viewModel.playerState.map { it.sleepTimerRemainingSec }.distinctUntilChanged()
+                            }.collectAsStateWithLifecycle(initialValue = 0)
+
                             SettingsScreen(
                                 settings = settings,
-                                activeSleepTimer = playerState.activeSleepTimer,
-                                sleepTimerRemainingSec = playerState.sleepTimerRemainingSec,
+                                activeSleepTimer = sleepTimer,
+                                sleepTimerRemainingSec = sleepRemaining,
                                 onSetThemeMode = viewModel::setThemeMode,
                                 onSetDynamicColor = viewModel::setDynamicColor,
                                 onSetAccentPalette = viewModel::setAccentPalette,
@@ -660,10 +712,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         }
 
                         composable<AmusicRoute.History> {
+                            val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+
                             HistoryScreen(
                                 recentHistory = recentHistory,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onBack = { navController.popBackStack() },
                                 onOpenSearch = { navigateTopLevel(AmusicRoute.Search) },
@@ -685,6 +740,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         }
 
                         composable<AmusicRoute.ListenTogether> {
+                            val listenTogetherRoom by viewModel.listenTogetherRoom.collectAsStateWithLifecycle()
+
                             ListenTogetherScreen(
                                 room = listenTogetherRoom,
                                 onBack = { navController.popBackStack() },
@@ -701,12 +758,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                             val playlistTracks by remember(args.playlistId) {
                                 viewModel.observePlaylistTracks(args.playlistId)
                             }.collectAsStateWithLifecycle(initialValue = emptyList())
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
 
                             PlaylistDetailScreen(
                                 playlistName = args.playlistName,
                                 tracks = playlistTracks,
-                                currentTrackId = playerState.currentTrack?.id,
-                                isPlaying = playerState.isPlaying,
+                                currentTrackId = currentTrackId,
+                                isPlaying = isPlaying,
                                 downloadingIds = downloadingIds,
                                 onBack = { navController.popBackStack() },
                                 onPlayTrack = { track, queue ->
@@ -728,12 +786,14 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
                         composable<AmusicRoute.CuratedPlaylistDetail> { backStackEntry ->
                             val args = backStackEntry.toRoute<AmusicRoute.CuratedPlaylistDetail>()
+                            val curatedPlaylists by viewModel.curatedPlaylists.collectAsStateWithLifecycle()
+                            val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
                             val curated = curatedPlaylists.firstOrNull { it.id == args.curatedId }
                             if (curated != null) {
                                 CuratedPlaylistDetailScreen(
                                     playlist = curated,
-                                    currentTrackId = playerState.currentTrack?.id,
-                                    isPlaying = playerState.isPlaying,
+                                    currentTrackId = currentTrackId,
+                                    isPlaying = isPlaying,
                                     downloadingIds = downloadingIds,
                                     onBack = { navController.popBackStack() },
                                     onPlayTrack = { track, queue ->
@@ -763,6 +823,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         }
 
                         composable<AmusicRoute.Wrapped> {
+                            val wrappedStats by viewModel.wrappedStats.collectAsStateWithLifecycle()
+
                             WrappedScreen(
                                 stats = wrappedStats,
                                 onBack = { navController.popBackStack() }
@@ -770,8 +832,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                         }
                     }
 
-                    // Bottom Overlay: MiniPlayerBar + Echo Floating Pill Bottom Navigation
-                    if (!isPlayerExpanded) {
+                    // Bottom Overlay on Smartphones (< 600dp): Isolated MiniPlayerDockOverlay + Echo Floating Pill Bottom Navigation
+                    if (!useTabletSidebar && !isPlayerExpanded) {
                         Column(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
@@ -780,19 +842,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 .padding(bottom = 8.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            if (playerState.currentTrack != null) {
-                                MiniPlayerBar(
-                                    playerState = playerState,
-                                    positionMsFlow = viewModel.playbackPositionMs,
-                                    hdAudioActive = hdConfig.hdAudioEnabled,
-                                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                                    onPrevious = { viewModel.playbackController.skipPrevious() },
-                                    onNext = { viewModel.playbackController.skipNext() },
-                                    onOpenPlayer = { isPlayerExpanded = true }
-                                )
-                            }
+                            MiniPlayerDockOverlay(
+                                viewModel = viewModel,
+                                hdAudioActive = hdAudioEnabled,
+                                onOpenPlayer = { isPlayerExpanded = true }
+                            )
 
-                            if (!useNavigationRail && isTopLevelRoute) {
+                            if (isTopLevelRoute) {
                                 Spacer(modifier = Modifier.height(4.dp))
                                 EchoFloatingBottomNav(
                                     items = topNavItems,
@@ -809,74 +865,42 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             }
         }
 
-        // Fullscreen Now Playing Overlay
+        // Fullscreen Now Playing Overlay (isolated from NavHost & fast tween transition)
         AnimatedVisibility(
-            visible = isPlayerExpanded && playerState.currentTrack != null,
-            enter = slideInVertically(initialOffsetY = { it }),
-            exit = slideOutVertically(targetOffsetY = { it })
+            visible = isPlayerExpanded && currentTrack != null,
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 6 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(180)) { it / 6 }
         ) {
-            val activeTrack = playerState.currentTrack
-            if (activeTrack != null) {
-                PlayerScreen(
-                    playerState = playerState,
-                    positionMsFlow = viewModel.playbackPositionMs,
-                    playerStyle = settings.playerStyle,
-                    showAudioBadge = settings.showAudioQualityBadge,
-                    hdAudioEnabled = hdConfig.hdAudioEnabled,
-                    audioQualityBadge = settings.audioQuality.badgeLabel,
-                    lyricsState = lyricsState,
-                    translationState = translationState,
-                    isFavorite = activeTrack.id in favoriteIds,
-                    isDownloaded = activeTrack.id in downloadedIds,
-                    isDownloading = activeTrack.id in downloadingIds,
-                    showLyrics = playerShowLyrics,
-                    ambientMode = playerAmbientMode,
-                    onSetShowLyrics = { playerShowLyrics = it },
-                    onSetAmbientMode = { playerAmbientMode = it },
-                    onCollapse = {
-                        if (playerState.contentMode == PlayerContentMode.VIDEO) {
-                            viewModel.setPlayerContentMode(PlayerContentMode.SONG)
-                        }
-                        isPlayerExpanded = false
-                    },
-                    onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
-                    onSeekTo = { viewModel.playbackController.seekTo(it) },
-                    onSkipNext = { viewModel.playbackController.skipNext() },
-                    onSkipPrevious = { viewModel.playbackController.skipPrevious() },
-                    onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
-                    onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
-                    onSelectContentMode = viewModel::setPlayerContentMode,
-                    onRefreshYouTubeVideo = { viewModel.playbackController.refreshYouTubeVideo() },
-                    onTryNextVideoCandidate = { viewModel.playbackController.tryNextVideoCandidate() },
-                    onStartAiRadio = {
-                        ensureNotificationPermission()
-                        viewModel.startAiRadio(it)
-                    },
-                    onOpenSongDna = { openSongDna(it) },
-                    onOpenOptions = {
-                        optionsPlaylistId = null
-                        optionsTrack = it
-                    },
-                    onShareTrack = { shareTrack(it) },
-                    onShareLyricLine = { t, line -> shareLyricQuote(t, line) },
-                    onToggleFavorite = viewModel::toggleFavorite,
-                    onDownloadTrack = viewModel::downloadTrack,
-                    onOpenEqualizer = { showEqualizerDialog = true },
-                    onOpenTempoPitch = { showTempoPitchDialog = true },
-                    onSelectSleepTimer = viewModel::setSleepTimer,
-                    onJumpToQueueIndex = { viewModel.playbackController.jumpToQueueIndex(it) },
-                    onRemoveQueueIndex = { viewModel.playbackController.removeFromQueue(it) },
-                    onMoveQueueItem = viewModel::moveQueueItem,
-                    onClearUpcomingQueue = viewModel::clearUpcomingQueue,
-                    onShuffleUpcomingQueue = viewModel::shuffleUpcomingQueue,
-                    onSaveQueueAsPlaylist = { playlistName ->
-                        viewModel.saveQueueAsPlaylist(playlistName, playerState.queue)
-                    },
-                    onRetryLyrics = viewModel::fetchLyricsForTrack,
-                    onTranslateLyrics = viewModel::translateCurrentLyrics,
-                    onClearTranslation = viewModel::clearTranslation
-                )
-            }
+            ExpandedPlayerOverlay(
+                viewModel = viewModel,
+                playerStyle = settings.playerStyle,
+                showAudioBadge = settings.showAudioQualityBadge,
+                hdAudioEnabled = hdAudioEnabled,
+                audioQualityBadge = settings.audioQuality.badgeLabel,
+                favoriteIds = favoriteIds,
+                showLyrics = playerShowLyrics,
+                ambientMode = playerAmbientMode,
+                onSetShowLyrics = { playerShowLyrics = it },
+                onSetAmbientMode = { playerAmbientMode = it },
+                onCollapse = { isPlayerExpanded = false },
+                onStartAiRadio = {
+                    ensureNotificationPermission()
+                    viewModel.startAiRadio(it)
+                },
+                onSparkFlowWithVibe = { track, vibe ->
+                    ensureNotificationPermission()
+                    viewModel.sparkMusicFlow(track, vibe)
+                },
+                onOpenSongDna = { openSongDna(it) },
+                onOpenOptions = {
+                    optionsPlaylistId = null
+                    optionsTrack = it
+                },
+                onShareTrack = { shareTrack(it) },
+                onShareLyricLine = { t, line -> shareLyricQuote(t, line) },
+                onOpenEqualizer = { showEqualizerDialog = true },
+                onOpenTempoPitch = { showTempoPitchDialog = true }
+            )
         }
 
         // Welcome to Arythm Splash Screen on Launch
@@ -904,6 +928,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // More / Account Sheet
     if (showMoreSheet) {
+        val activeEqPreset by viewModel.activeEqualizerPreset.collectAsStateWithLifecycle()
         ModalBottomSheet(
             onDismissRequest = { showMoreSheet = false },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
@@ -1006,6 +1031,14 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Custom Home Flash Cards Song Picker Sheet
     if (showCustomizeCardsSheet) {
+        val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
+        val trendingSongs by viewModel.trendingSongs.collectAsStateWithLifecycle()
+        val favorites by viewModel.favorites.collectAsStateWithLifecycle()
+        val recentHistory by viewModel.recentHistory.collectAsStateWithLifecycle()
+        val localTracks by viewModel.localTracks.collectAsStateWithLifecycle()
+        val searchQuery by viewModel.searchQuery.collectAsStateWithLifecycle()
+        val searchFeed by viewModel.searchFeed.collectAsStateWithLifecycle()
+
         CustomizeFlashCardsSheet(
             customCardTracks = customFlashCardTracks,
             trendingSongs = trendingSongs,
@@ -1026,6 +1059,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Select Favorite Singers Dialog
     if (showSelectSingersDialog) {
+        val selectedSingers by viewModel.selectedSingers.collectAsStateWithLifecycle()
         SelectSingersDialog(
             currentSingers = selectedSingers,
             onSave = { updated ->
@@ -1038,6 +1072,9 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Track Options Sheet
     optionsTrack?.let { selectedTrack ->
+        val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+        val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+        val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
         val syncedTrack = selectedTrack.copy(
             isFavorite = selectedTrack.id in favoriteIds,
             isDownloaded = selectedTrack.id in downloadedIds
@@ -1072,7 +1109,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             onOpenSongDna = { openSongDna(syncedTrack) },
             onOpenAmbientMode = {
                 ensureNotificationPermission()
-                if (playerState.currentTrack?.id != syncedTrack.id) {
+                if (viewModel.playerState.value.currentTrack?.id != syncedTrack.id) {
                     viewModel.playTrack(syncedTrack, listOf(syncedTrack))
                 }
                 playerShowLyrics = false
@@ -1081,7 +1118,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             },
             onShowLyrics = {
                 ensureNotificationPermission()
-                if (playerState.currentTrack?.id != syncedTrack.id) {
+                if (viewModel.playerState.value.currentTrack?.id != syncedTrack.id) {
                     viewModel.playTrack(syncedTrack, listOf(syncedTrack))
                 }
                 playerAmbientMode = false
@@ -1108,8 +1145,43 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         )
     }
 
+    selectedAlbum?.let { album ->
+        val savedAlbums by viewModel.savedAlbums.collectAsStateWithLifecycle()
+        val savedAlbumKeys = remember(savedAlbums) {
+            savedAlbums.flatMap { listOf(it.id, it.title.trim().lowercase()) }.toSet()
+        }
+        val isSaved = album.id in savedAlbumKeys || album.title.trim().lowercase() in savedAlbumKeys
+        val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+        val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+
+        AlbumDetailSheet(
+            album = album,
+            currentTrackId = currentTrackId,
+            isPlaying = isPlaying,
+            downloadingIds = downloadingIds,
+            isSaved = isSaved,
+            onToggleSaveAlbum = viewModel::toggleSaveAlbum,
+            onDismiss = { selectedAlbum = null },
+            onPlayTrack = { track, queue ->
+                ensureNotificationPermission()
+                viewModel.playTrack(track, queue)
+            },
+            onShufflePlay = { tracks ->
+                ensureNotificationPermission()
+                viewModel.shufflePlayAll(tracks)
+            },
+            onToggleFavorite = viewModel::toggleFavorite,
+            onAddToQueue = viewModel::addToQueue,
+            onOpenTrackOptions = { track ->
+                optionsPlaylistId = null
+                optionsTrack = track
+            }
+        )
+    }
+
     // TinyFish AI Song DNA Dialog
     showSongDnaTrack?.let { dnaTrack ->
+        val songDnaState by viewModel.songDnaState.collectAsStateWithLifecycle()
         SongDnaDialog(
             track = dnaTrack,
             state = songDnaState,
@@ -1129,6 +1201,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Full HD Sound Studio & 5-Band Equalizer Sheet
     if (showEqualizerDialog) {
+        val hdConfig by viewModel.hdAudioConfig.collectAsStateWithLifecycle()
+        val audioDiagnostics by viewModel.audioDiagnostics.collectAsStateWithLifecycle()
         HdSoundStudioSheet(
             hdConfig = hdConfig,
             diagnostics = audioDiagnostics,
@@ -1141,8 +1215,9 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Advanced Tempo & Pitch Dialog
     if (showTempoPitchDialog) {
-        var draftSpeed by remember(playerState.playbackSpeed) { mutableFloatStateOf(playerState.playbackSpeed) }
-        var draftPitch by remember(playerState.playbackPitch) { mutableFloatStateOf(playerState.playbackPitch) }
+        val currentSnapshot = viewModel.playerState.value
+        var draftSpeed by remember(currentSnapshot.playbackSpeed) { mutableFloatStateOf(currentSnapshot.playbackSpeed) }
+        var draftPitch by remember(currentSnapshot.playbackPitch) { mutableFloatStateOf(currentSnapshot.playbackPitch) }
 
         AlertDialog(
             onDismissRequest = { showTempoPitchDialog = false },
@@ -1234,6 +1309,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
     // Add to Playlist Dialog
     trackForPlaylist?.let { pendingTrack ->
+        val playlists by viewModel.playlists.collectAsStateWithLifecycle()
         AddToPlaylistDialog(
             playlists = playlists,
             onDismiss = { trackForPlaylist = null },
@@ -1254,6 +1330,152 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 }
 
 @Composable
+private fun TabletSidebarOverlay(
+    navItems: List<TabletSidebarNavItem>,
+    isMoreSelected: Boolean,
+    onOpenMore: () -> Unit,
+    viewModel: AmusicViewModel,
+    favoriteIds: Set<String>,
+    sidebarWidth: Dp,
+    onOpenPlayer: () -> Unit
+) {
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val isFavorite = playerState.currentTrack?.id in favoriteIds
+    SpotifyTabletSidebar(
+        navItems = navItems,
+        isMoreSelected = isMoreSelected,
+        onOpenMore = onOpenMore,
+        playerState = playerState,
+        positionMsFlow = viewModel.playbackPositionMs,
+        isFavorite = isFavorite,
+        onToggleFavorite = viewModel::toggleFavorite,
+        onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+        onPrevious = { viewModel.playbackController.skipPrevious() },
+        onNext = { viewModel.playbackController.skipNext() },
+        onSeekTo = { viewModel.playbackController.seekTo(it) },
+        onOpenPlayer = onOpenPlayer,
+        sidebarWidth = sidebarWidth,
+        modifier = Modifier
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars)
+    )
+}
+
+@Composable
+private fun MiniPlayerDockOverlay(
+    viewModel: AmusicViewModel,
+    hdAudioActive: Boolean,
+    onOpenPlayer: () -> Unit
+) {
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    if (playerState.currentTrack != null) {
+        MiniPlayerBar(
+            playerState = playerState,
+            positionMsFlow = viewModel.playbackPositionMs,
+            hdAudioActive = hdAudioActive,
+            onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+            onPrevious = { viewModel.playbackController.skipPrevious() },
+            onNext = { viewModel.playbackController.skipNext() },
+            onOpenPlayer = onOpenPlayer
+        )
+    }
+}
+
+@Composable
+private fun ExpandedPlayerOverlay(
+    viewModel: AmusicViewModel,
+    playerStyle: com.example.model.PlayerStyle,
+    showAudioBadge: Boolean,
+    hdAudioEnabled: Boolean,
+    audioQualityBadge: String,
+    favoriteIds: Set<String>,
+    showLyrics: Boolean,
+    ambientMode: Boolean,
+    onSetShowLyrics: (Boolean) -> Unit,
+    onSetAmbientMode: (Boolean) -> Unit,
+    onCollapse: () -> Unit,
+    onStartAiRadio: (Track) -> Unit,
+    onSparkFlowWithVibe: (Track, String?) -> Unit,
+    onOpenSongDna: (Track) -> Unit,
+    onOpenOptions: (Track) -> Unit,
+    onShareTrack: (Track) -> Unit,
+    onShareLyricLine: (Track, String) -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenTempoPitch: () -> Unit
+) {
+    val playerState by viewModel.playerState.collectAsStateWithLifecycle()
+    val lyricsState by viewModel.lyricsState.collectAsStateWithLifecycle()
+    val translationState by viewModel.translationState.collectAsStateWithLifecycle()
+    val downloadedIds by viewModel.downloadedIds.collectAsStateWithLifecycle()
+    val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
+    val activeTrack = playerState.currentTrack ?: return
+    Surface(
+        color = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        PlayerScreen(
+            playerState = playerState,
+            positionMsFlow = viewModel.playbackPositionMs,
+            playerStyle = playerStyle,
+            showAudioBadge = showAudioBadge,
+            hdAudioEnabled = hdAudioEnabled,
+            audioQualityBadge = audioQualityBadge,
+            lyricsState = lyricsState,
+            translationState = translationState,
+            isFavorite = activeTrack.id in favoriteIds,
+            isDownloaded = activeTrack.id in downloadedIds,
+            isDownloading = activeTrack.id in downloadingIds,
+            downloadedIds = downloadedIds,
+            downloadingIds = downloadingIds,
+            showLyrics = showLyrics,
+            ambientMode = ambientMode,
+            onSetShowLyrics = onSetShowLyrics,
+            onSetAmbientMode = onSetAmbientMode,
+            onCollapse = {
+                if (playerState.contentMode == PlayerContentMode.VIDEO) {
+                    viewModel.setPlayerContentMode(PlayerContentMode.SONG)
+                }
+                onCollapse()
+            },
+            onTogglePlayPause = { viewModel.playbackController.togglePlayPause() },
+            onSeekTo = { viewModel.playbackController.seekTo(it) },
+            onSkipNext = { viewModel.playbackController.skipNext() },
+            onSkipPrevious = { viewModel.playbackController.skipPrevious() },
+            onToggleShuffle = { viewModel.playbackController.toggleShuffle() },
+            onCycleRepeat = { viewModel.playbackController.cycleRepeatMode() },
+            onSelectContentMode = viewModel::setPlayerContentMode,
+            onRefreshYouTubeVideo = { viewModel.playbackController.refreshYouTubeVideo() },
+            onTryNextVideoCandidate = { viewModel.playbackController.tryNextVideoCandidate() },
+            onSetPlaybackSpeed = { speed ->
+                viewModel.setPlaybackParameters(speed, playerState.playbackPitch)
+            },
+            onStartAiRadio = onStartAiRadio,
+            onSparkFlowWithVibe = onSparkFlowWithVibe,
+            onOpenSongDna = onOpenSongDna,
+            onOpenOptions = onOpenOptions,
+            onShareTrack = onShareTrack,
+            onShareLyricLine = onShareLyricLine,
+            onToggleFavorite = viewModel::toggleFavorite,
+            onDownloadTrack = viewModel::downloadTrack,
+            onOpenEqualizer = onOpenEqualizer,
+            onOpenTempoPitch = onOpenTempoPitch,
+            onSelectSleepTimer = viewModel::setSleepTimer,
+            onJumpToQueueIndex = { viewModel.playbackController.jumpToQueueIndex(it) },
+            onRemoveQueueIndex = { viewModel.playbackController.removeFromQueue(it) },
+            onMoveQueueItem = viewModel::moveQueueItem,
+            onClearUpcomingQueue = viewModel::clearUpcomingQueue,
+            onShuffleUpcomingQueue = viewModel::shuffleUpcomingQueue,
+            onSaveQueueAsPlaylist = { playlistName ->
+                viewModel.saveQueueAsPlaylist(playlistName, playerState.queue)
+            },
+            onRetryLyrics = viewModel::fetchLyricsForTrack,
+            onTranslateLyrics = viewModel::translateCurrentLyrics,
+            onClearTranslation = viewModel::clearTranslation
+        )
+    }
+}
+
+@Composable
 private fun EchoFloatingBottomNav(
     items: List<TopNavItem>,
     isSelected: (TopNavItem) -> Boolean,
@@ -1263,8 +1485,8 @@ private fun EchoFloatingBottomNav(
     Surface(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        tonalElevation = 8.dp,
-        shadowElevation = 10.dp,
+        tonalElevation = 4.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
         modifier = Modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()

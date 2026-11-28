@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -21,7 +22,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -64,8 +67,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.example.model.AlbumCollection
 import com.example.model.CatalogProvider
 import com.example.model.Track
+import com.example.ui.components.AlbumCardHorizontal
 import com.example.ui.components.TrackListItem
 import com.example.ui.viewmodel.FeedUiState
 import java.util.Locale
@@ -116,6 +121,8 @@ fun SearchScreen(
     onShufflePlay: (List<Track>) -> Unit = {},
     onToggleFavorite: (Track) -> Unit,
     onOpenTrackOptions: (Track) -> Unit,
+    searchAlbums: List<AlbumCollection> = emptyList(),
+    onOpenAlbum: (AlbumCollection) -> Unit = {},
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -134,16 +141,26 @@ fun SearchScreen(
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .testTag("search_screen")
     ) {
+        val isTablet = maxWidth >= 600.dp
+        val hPad = if (isTablet) 24.dp else 16.dp
+        val bottomPad = if (isTablet) 40.dp else 168.dp
+
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp)
+                .fillMaxSize()
+                .statusBarsPadding()
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 980.dp)
+                    .padding(horizontal = hPad, vertical = 14.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -244,7 +261,7 @@ fun SearchScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = hPad)
             ) {
                 if (recentSearches.isNotEmpty()) {
                     Row(
@@ -308,8 +325,8 @@ fun SearchScreen(
                 )
 
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 155.dp),
-                    contentPadding = PaddingValues(bottom = 160.dp),
+                    columns = GridCells.Adaptive(minSize = if (isTablet) 180.dp else 155.dp),
+                    contentPadding = PaddingValues(bottom = bottomPad),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
@@ -372,7 +389,7 @@ fun SearchScreen(
                 }
 
                 is FeedUiState.Success -> {
-                    if (searchFeed.tracks.isEmpty()) {
+                    if (searchFeed.tracks.isEmpty() && searchAlbums.isEmpty()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -380,67 +397,97 @@ fun SearchScreen(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "No matching tracks for \"$query\"",
+                                text = "No matching tracks or albums for \"$query\"",
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     } else {
                         LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .widthIn(max = 980.dp),
                             contentPadding = PaddingValues(
-                                start = 8.dp,
-                                end = 8.dp,
-                                bottom = 160.dp
+                                start = if (isTablet) 16.dp else 8.dp,
+                                end = if (isTablet) 16.dp else 8.dp,
+                                bottom = bottomPad
                             )
                         ) {
-                            item {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 6.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Button(
-                                        onClick = { onPlayTrack(searchFeed.tracks.first(), searchFeed.tracks) },
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("search_play_all_btn")
+                            if (searchAlbums.isNotEmpty()) {
+                                item(key = "search_albums_header") {
+                                    Text(
+                                        text = "Albums",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                                item(key = "search_albums_row") {
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        modifier = Modifier.padding(bottom = 14.dp)
                                     ) {
-                                        Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Play All (${searchFeed.tracks.size})")
-                                    }
-                                    OutlinedButton(
-                                        onClick = { onShufflePlay(searchFeed.tracks) },
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("search_shuffle_all_btn")
-                                    ) {
-                                        Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Shuffle")
+                                        items(searchAlbums, key = { "search_alb_${it.id}" }) { album ->
+                                            AlbumCardHorizontal(
+                                                album = album,
+                                                onClick = { onOpenAlbum(album) }
+                                            )
+                                        }
                                     }
                                 }
                             }
-                            items(searchFeed.tracks, key = { it.id }) { track ->
-                                TrackListItem(
-                                    track = track,
-                                    isCurrentTrack = track.id == currentTrackId,
-                                    isPlaying = isPlaying,
-                                    isDownloading = track.id in downloadingIds,
-                                    onClick = { onPlayTrack(track, searchFeed.tracks) },
-                                    onFavoriteClick = { onToggleFavorite(track) },
-                                    onAddToQueue = { onAddToQueue(track) },
-                                    onMoreClick = { onOpenTrackOptions(track) }
-                                )
+
+                            if (searchFeed.tracks.isNotEmpty()) {
+                                item(key = "search_songs_header") {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Button(
+                                            onClick = { onPlayTrack(searchFeed.tracks.first(), searchFeed.tracks) },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("search_play_all_btn")
+                                        ) {
+                                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Play All (${searchFeed.tracks.size})")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { onShufflePlay(searchFeed.tracks) },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("search_shuffle_all_btn")
+                                        ) {
+                                            Icon(Icons.Filled.Shuffle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Shuffle")
+                                        }
+                                    }
+                                }
+                                items(searchFeed.tracks, key = { it.id }) { track ->
+                                    TrackListItem(
+                                        track = track,
+                                        isCurrentTrack = track.id == currentTrackId,
+                                        isPlaying = isPlaying,
+                                        isDownloading = track.id in downloadingIds,
+                                        onClick = { onPlayTrack(track, searchFeed.tracks) },
+                                        onFavoriteClick = { onToggleFavorite(track) },
+                                        onAddToQueue = { onAddToQueue(track) },
+                                        onMoreClick = { onOpenTrackOptions(track) }
+                                    )
+                                }
                             }
                         }
                     }
                 }
             }
+        }
         }
     }
 }

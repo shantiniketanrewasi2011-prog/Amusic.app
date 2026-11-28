@@ -40,6 +40,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class MusicRepository(
     private val context: Context,
@@ -53,8 +54,20 @@ class MusicRepository(
         File(context.filesDir, "local_art").apply { mkdirs() }
     }
 
-    private val youtubeIdCache = mutableMapOf<String, String>()
-    private val youtubeCandidatesCache = mutableMapOf<String, List<String>>()
+    private val youtubeIdCache = ConcurrentHashMap<String, String>()
+    private val youtubeCandidatesCache = ConcurrentHashMap<String, List<String>>()
+    private val videoUrlCache = ConcurrentHashMap<String, String>()
+
+    @Volatile
+    private var discoveryGeneration: Long = System.currentTimeMillis()
+
+    fun bumpDiscoveryGeneration() {
+        discoveryGeneration = System.currentTimeMillis()
+    }
+
+    private fun nextDiscoveryRandom(): kotlin.random.Random {
+        return kotlin.random.Random(discoveryGeneration xor System.nanoTime())
+    }
 
     val favoriteIdsFlow: Flow<Set<String>> = dao.observeFavoriteIds().map { it.toSet() }
 
@@ -325,36 +338,75 @@ class MusicRepository(
     }
 
     suspend fun fetchTrendingSongs(): List<Track> = withContext(Dispatchers.IO) {
-        val saavnTrending = JioSaavnHelper.fetchTrendingBollywoodSongs(limit = 25)
-        if (saavnTrending.isNotEmpty()) return@withContext saavnTrending
+        val rng = nextDiscoveryRandom()
+        val rotatingViralQueries = listOf(
+            "Hindi Top 50 bollywood hits",
+            "Trending Bollywood 2025 2026",
+            "Punjabi Viral Karan Aujla Diljit Shubh",
+            "Arijit Singh Pritam Shreya Ghoshal hits",
+            "Anuv Jain Indie India top hits",
+            "Yo Yo Honey Singh Badshah party viral"
+        ).shuffled(rng).take(2)
+
+        val (chartSongs, extraBatches) = coroutineScope {
+            val chartDeferred = async { JioSaavnHelper.fetchTrendingBollywoodSongs(limit = 25) }
+            val extraDeferred = rotatingViralQueries.map { q ->
+                async { JioSaavnHelper.searchFullLengthSongs(q, limit = 10) }
+            }
+            chartDeferred.await() to extraDeferred.awaitAll().flatten()
+        }
+
+        val rotatedChart = if (chartSongs.size > 6) {
+            val shift = rng.nextInt(chartSongs.size.coerceAtMost(8))
+            chartSongs.drop(shift) + chartSongs.take(shift)
+        } else {
+            chartSongs
+        }
+        val blended = (extraBatches.shuffled(rng).take(8) + rotatedChart + extraBatches)
+            .distinctBy { it.id }
+        if (blended.isNotEmpty()) {
+            return@withContext blended.take(25)
+        }
 
         val audiusTrending = tryAudiusApis { api, host ->
             api.getTrendingTracks(limit = 20).data.filter { it.isStreamable }.map { it.toTrack(host) }
         }.getOrDefault(emptyList())
-        if (audiusTrending.isNotEmpty()) return@withContext audiusTrending
+        if (audiusTrending.isNotEmpty()) return@withContext audiusTrending.shuffled(rng)
 
-        searchItunes("Arijit Singh Karan Aujla Diljit Dosanjh trending", limit = 20)
+        searchItunes(rotatingViralQueries.first(), limit = 20)
             .getOrDefault(emptyList())
+            .shuffled(rng)
     }
 
     suspend fun fetchTracksForMood(
         moodLabel: String,
         provider: CatalogProvider
     ): Result<List<Track>> = withContext(Dispatchers.IO) {
-        val query = when (moodLabel) {
-            "All" -> "Arijit Singh Pritam bollywood hits"
-            "Podcasts" -> "hindi podcast story talk"
-            "Romance" -> "bollywood romantic hindi love songs"
-            "Feel good" -> "feel good bollywood hindi upbeat"
-            "Party" -> "bollywood party dance Badshah Honey Singh"
-            "Relax" -> "bollywood lofi chill acoustic"
-            "Energize" -> "punjabi gym workout Karan Aujla Sidhu"
-            "Commute" -> "hindi road trip bollywood drive"
-            "Workout" -> "bollywood workout pump bass"
-            "Sad" -> "arijit singh sad bollywood heartbreak"
-            "Focus" -> "indian instrumental lofi ambient"
-            "Sleep" -> "peaceful flute bollywood sleep relax"
-            else -> "$moodLabel bollywood hindi"
+        val rng = nextDiscoveryRandom()
+        val allDiscoveryPool = listOf(
+            "Arijit Singh Pritam bollywood hits",
+            "Shreya Ghoshal Vishal Mishra bollywood",
+            "Karan Aujla Diljit Dosanjh Punjabi",
+            "Anuv Jain Prateek Kuhad indie chill",
+            "Atif Aslam KK Bollywood evergreen",
+            "Jubin Nautiyal B Praak romantic",
+            "A.R. Rahman Mohit Chauhan hits",
+            "Badshah Neha Kakkar bollywood dance"
+        )
+        val queriesForMood: List<String> = when (moodLabel) {
+            "All" -> allDiscoveryPool.shuffled(rng).take(2)
+            "Podcasts" -> listOf("hindi podcast story talk", "indian motivation audio podcast").shuffled(rng).take(1)
+            "Romance" -> listOf("bollywood romantic hindi love songs", "Shreya Ghoshal Arijit Singh romantic", "Atif Aslam love hits").shuffled(rng).take(1)
+            "Feel good" -> listOf("feel good bollywood hindi upbeat", "Diljit Dosanjh happy Punjabi Bollywood", "Amit Trivedi feel good hindi").shuffled(rng).take(1)
+            "Party" -> listOf("bollywood party dance Badshah Honey Singh", "Neha Kakkar Sukhwinder party hits", "Punjabi club dance hits").shuffled(rng).take(1)
+            "Relax" -> listOf("bollywood lofi chill acoustic", "Anuv Jain Prateek Kuhad chill", "Arijit Singh acoustic unwind").shuffled(rng).take(1)
+            "Energize" -> listOf("punjabi gym workout Karan Aujla Sidhu", "Shubh Ap Dhillon workout bass", "Vishal Dadlani high energy bollywood").shuffled(rng).take(1)
+            "Commute" -> listOf("hindi road trip bollywood drive", "Mohit Chauhan Zindagi Na Milegi Dobara", "highway drive hindi punjabi hits").shuffled(rng).take(1)
+            "Workout" -> listOf("bollywood workout pump bass", "Sidhu Moose Wala Karan Aujla gym", "Yo Yo Honey Singh workout hits").shuffled(rng).take(1)
+            "Sad" -> listOf("arijit singh sad bollywood heartbreak", "B Praak Jaani emotional sad songs", "KK Jubin Nautiyal heartbreak").shuffled(rng).take(1)
+            "Focus" -> listOf("indian instrumental lofi ambient", "bollywood instrumental piano flute focus", "peaceful sitar ambient study").shuffled(rng).take(1)
+            "Sleep" -> listOf("peaceful flute bollywood sleep relax", "soothing hindi acoustic night sleep", "calm lofi indian night").shuffled(rng).take(1)
+            else -> listOf("$moodLabel bollywood hindi")
         }
 
         if (provider == CatalogProvider.AUDIUS && moodLabel == "All") {
@@ -362,31 +414,43 @@ class MusicRepository(
                 api.getTrendingTracks(limit = 25).data.filter { it.isStreamable }.map { it.toTrack(host) }
             }
             if (audius.isSuccess && audius.getOrNull()?.isNotEmpty() == true) {
-                return@withContext audius
+                return@withContext audius.map { it.shuffled(rng) }
             }
         }
 
-        val fullSaavn = JioSaavnHelper.searchFullLengthSongs(query, limit = 25)
+        val fullSaavn = coroutineScope {
+            queriesForMood.map { q ->
+                async { JioSaavnHelper.searchFullLengthSongs(q, limit = 18) }
+            }.awaitAll().flatten().distinctBy { it.id }
+        }
         if (fullSaavn.isNotEmpty()) {
-            return@withContext Result.success(fullSaavn)
+            return@withContext Result.success(fullSaavn.shuffled(rng).take(25))
         }
 
+        val primaryQuery = queriesForMood.first()
         val audiusFallback = tryAudiusApis { api, host ->
-            api.searchTracks(query = query, limit = 20).data.filter { it.isStreamable }.map { it.toTrack(host) }
+            api.searchTracks(query = primaryQuery, limit = 20).data.filter { it.isStreamable }.map { it.toTrack(host) }
         }
         if (audiusFallback.isSuccess && audiusFallback.getOrNull()?.isNotEmpty() == true) {
-            return@withContext audiusFallback
+            return@withContext audiusFallback.map { it.shuffled(rng) }
         }
 
-        searchItunes(query, limit = 25)
+        searchItunes(primaryQuery, limit = 25).map { it.shuffled(rng) }
     }
 
     suspend fun fetchBollywoodNewReleases(): List<Track> = withContext(Dispatchers.IO) {
-        val queries = listOf(
+        val rng = nextDiscoveryRandom()
+        val releasePool = listOf(
             "Dhanda Nyoliwala Karan Aujla",
             "Yo Yo Honey Singh Shreya Ghoshal bollywood",
-            "Arijit Singh 2025 bollywood"
+            "Arijit Singh 2025 bollywood",
+            "Diljit Dosanjh new Punjabi songs 2025",
+            "Vishal Mishra new bollywood 2025",
+            "Shubh Cheema Y latest punjabi",
+            "Stree 2 Bhool Bhulaiyaa 3 Bollywood",
+            "Anuv Jain Faasle Husn latest indie"
         )
+        val queries = releasePool.shuffled(rng).take(3)
         val batches = coroutineScope {
             queries.map { q ->
                 async {
@@ -395,7 +459,7 @@ class MusicRepository(
                 }
             }.awaitAll()
         }
-        batches.flatten().distinctBy { it.id }.take(20)
+        batches.flatten().distinctBy { it.id }.shuffled(rng).take(20)
     }
 
     suspend fun fetchTracksForQueries(queries: List<String>): List<Track> = withContext(Dispatchers.IO) {
@@ -462,19 +526,73 @@ class MusicRepository(
                 cached
             }
         }
-        val query = "${track.title} ${track.artist} official music video"
-        val primary = YouTubeLookupHelper.findCandidateVideoIds(query, limit = 3)
-        val combined = if (primary.isNotEmpty()) {
-            primary
-        } else {
-            YouTubeLookupHelper.findCandidateVideoIds("${track.title} ${track.artist} lyrical", limit = 3)
-        }
-        val finalIds = (listOfNotNull(explicit) + combined).distinct()
+        val leadArtist = track.artist.split(",").firstOrNull()?.trim().orEmpty()
+        val queries = listOf(
+            "${track.title} $leadArtist official music video",
+            "${track.title} $leadArtist full video song",
+            "${track.title} $leadArtist lyrical video",
+            "${track.title} video song"
+        )
+        val verified = YouTubeLookupHelper.findVerifiedEmbeddableVideoIds(queries, limit = 5)
+        val finalIds = (listOfNotNull(explicit) + verified).distinct()
         if (finalIds.isNotEmpty()) {
             youtubeCandidatesCache[track.id] = finalIds
             youtubeIdCache[track.id] = finalIds.first()
         }
         finalIds
+    }
+
+    suspend fun fetchPersonalizedFromAiQueries(
+        songQueries: List<String>,
+        albumQueries: List<String>,
+        excludeIds: Set<String>
+    ): Pair<List<Track>, List<AlbumCollection>> = withContext(Dispatchers.IO) {
+        val allQueries = (songQueries.take(4) + albumQueries.take(3))
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+            .take(6)
+
+        if (allQueries.isEmpty()) {
+            return@withContext fetchPersonalizedSuggestions(emptyList(), emptyList(), excludeIds)
+        }
+
+        val fetchedLists = coroutineScope {
+            allQueries.map { q ->
+                async {
+                    val saavn = JioSaavnHelper.searchFullLengthSongs(q, limit = 12)
+                    saavn.ifEmpty { searchItunes(q, limit = 10).getOrDefault(emptyList()) }
+                }
+            }.awaitAll()
+        }
+
+        val rng = nextDiscoveryRandom()
+        val allTracks = fetchedLists.flatten().distinctBy { it.id }
+        val suggestedSongs = allTracks
+            .filter { it.id !in excludeIds }
+            .ifEmpty { allTracks }
+            .shuffled(rng)
+            .take(20)
+
+        val albumGroups = allTracks
+            .filter { it.album.isNotBlank() && !it.album.equals("Bollywood", ignoreCase = true) }
+            .groupBy { it.album.trim() }
+            .entries
+            .sortedByDescending { it.value.size }
+            .take(12)
+            .mapIndexed { _, (albumTitle, tracks) ->
+                val lead = tracks.first()
+                AlbumCollection(
+                    id = "album_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                    title = albumTitle,
+                    artist = lead.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Various Artists" },
+                    artworkUrl = tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                    subtitle = if (tracks.size > 1) "${tracks.size} songs · Album" else "Single · Album",
+                    tracks = tracks
+                )
+            }
+
+        suggestedSongs to albumGroups
     }
 
     suspend fun fetchPersonalizedSuggestions(
@@ -529,15 +647,15 @@ class MusicRepository(
             .groupBy { it.album.trim() }
             .entries
             .sortedByDescending { it.value.size }
-            .take(10)
-            .mapIndexed { idx, (albumTitle, tracks) ->
+            .take(12)
+            .mapIndexed { _, (albumTitle, tracks) ->
                 val lead = tracks.first()
                 AlbumCollection(
-                    id = "album_${idx}_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                    id = "album_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
                     title = albumTitle,
                     artist = lead.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Various Artists" },
                     artworkUrl = tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
-                    subtitle = if (tracks.size > 1) "${tracks.size} songs" else "Single",
+                    subtitle = if (tracks.size > 1) "${tracks.size} songs · Album" else "Single · Album",
                     tracks = tracks
                 )
             }
@@ -547,10 +665,29 @@ class MusicRepository(
 
     suspend fun findMusicVideoUrl(track: Track): String? = withContext(Dispatchers.IO) {
         if (!track.videoUrl.isNullOrBlank()) return@withContext track.videoUrl
-        runCatching {
-            val res = NetworkModule.itunesApi.searchMusicVideos("${track.title} ${track.artist}")
-            res.results.firstOrNull { !it.previewUrl.isNullOrBlank() }?.previewUrl
-        }.getOrNull()
+        videoUrlCache[track.id]?.let { return@withContext it }
+
+        val cleanTitle = track.title
+            .replace(Regex("""\(.*?\)"""), "")
+            .replace(Regex("""\[.*?]"""), "")
+            .trim()
+        val leadArtist = track.artist.split(",").firstOrNull()?.trim().orEmpty()
+        val searchTerms = listOfNotNull(
+            "$cleanTitle $leadArtist".trim().takeIf { it.isNotBlank() },
+            cleanTitle.takeIf { it.isNotBlank() && it != "$cleanTitle $leadArtist".trim() }
+        )
+
+        for (term in searchTerms) {
+            val found = runCatching {
+                val res = NetworkModule.itunesApi.searchMusicVideos(term, limit = 5)
+                res.results.firstOrNull { !it.previewUrl.isNullOrBlank() }?.previewUrl
+            }.getOrNull()
+            if (!found.isNullOrBlank()) {
+                videoUrlCache[track.id] = found
+                return@withContext found
+            }
+        }
+        null
     }
 
     suspend fun searchTracks(
@@ -934,5 +1071,24 @@ class MusicRepository(
             genre = primaryGenreName ?: "Bollywood",
             source = TrackSource.ITUNES
         )
+    }
+
+    suspend fun searchAlbums(query: String): List<AlbumCollection> = withContext(Dispatchers.IO) {
+        val directAlbums = JioSaavnHelper.searchAlbums(query, limit = 8)
+        if (directAlbums.isNotEmpty()) return@withContext directAlbums
+
+        val tracks = JioSaavnHelper.searchFullLengthSongs(query, limit = 18)
+            .ifEmpty { searchItunes(query, limit = 18).getOrDefault(emptyList()) }
+        tracks.groupBy { it.album.ifBlank { "Album Collection" } }.map { (albumTitle, albumTracks) ->
+            val lead = albumTracks.first()
+            AlbumCollection(
+                id = "search_album_${albumTitle.lowercase().replace(Regex("[^a-z0-9]"), "_")}",
+                title = albumTitle,
+                artist = lead.artist.split(",").firstOrNull()?.trim() ?: "Various Artists",
+                artworkUrl = albumTracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
+                subtitle = "${albumTracks.size} songs · Album",
+                tracks = albumTracks
+            )
+        }.take(8)
     }
 }

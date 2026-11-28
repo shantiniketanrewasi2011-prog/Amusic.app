@@ -198,6 +198,7 @@ class PlaybackService : MediaSessionService() {
         var isSessionActive: Boolean = false
             private set
 
+        private val dspExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
         private var activePlayer: ExoPlayer? = null
         private var equalizer: Equalizer? = null
         private var bassBoost: BassBoost? = null
@@ -237,23 +238,31 @@ class PlaybackService : MediaSessionService() {
                 _audioDiagnostics.update { it.copy(dspActive = config.hdAudioEnabled) }
             }
 
-            if (!config.hdAudioEnabled) {
-                if (appliedConfigForSession != config || effectsSessionId != C.AUDIO_SESSION_ID_UNSET) {
-                    disableAllEffects()
-                    appliedConfigForSession = config
+            val sessionId = currentAudioSessionId
+            dspExecutor.execute {
+                if (!config.hdAudioEnabled) {
+                    if (appliedConfigForSession != config || effectsSessionId != C.AUDIO_SESSION_ID_UNSET) {
+                        disableAllEffects()
+                        appliedConfigForSession = config
+                    }
+                    return@execute
                 }
-                return
-            }
-
-            if (currentAudioSessionId != C.AUDIO_SESSION_ID_UNSET && currentAudioSessionId > 0) {
-                if (appliedConfigForSession == config && effectsSessionId == currentAudioSessionId) {
-                    return
+                if (sessionId != C.AUDIO_SESSION_ID_UNSET && sessionId > 0) {
+                    if (appliedConfigForSession == config && effectsSessionId == sessionId) {
+                        return@execute
+                    }
+                    attachOrRefreshEffectsInternal(sessionId)
                 }
-                attachOrRefreshEffects(currentAudioSessionId)
             }
         }
 
         private fun attachOrRefreshEffects(audioSessionId: Int) {
+            dspExecutor.execute {
+                attachOrRefreshEffectsInternal(audioSessionId)
+            }
+        }
+
+        private fun attachOrRefreshEffectsInternal(audioSessionId: Int) {
             if (audioSessionId == C.AUDIO_SESSION_ID_UNSET || audioSessionId <= 0) return
             val config = _hdConfig.value
             if (!config.hdAudioEnabled) {
@@ -263,7 +272,7 @@ class PlaybackService : MediaSessionService() {
             }
 
             if (effectsSessionId != C.AUDIO_SESSION_ID_UNSET && effectsSessionId != audioSessionId) {
-                releaseAllEffects()
+                releaseAllEffectsInternal()
             }
             effectsSessionId = audioSessionId
             appliedConfigForSession = config
@@ -355,6 +364,12 @@ class PlaybackService : MediaSessionService() {
         }
 
         private fun releaseAllEffects() {
+            dspExecutor.execute {
+                releaseAllEffectsInternal()
+            }
+        }
+
+        private fun releaseAllEffectsInternal() {
             runCatching { equalizer?.release() }
             runCatching { bassBoost?.release() }
             runCatching { virtualizer?.release() }

@@ -1,9 +1,11 @@
 package com.example.ui.components
 
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,6 +40,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
@@ -85,6 +88,7 @@ private val NeonCyan = Color(0xFF22D3EE)
  * Lightweight, zero-lag auto-moving music card carousel for both portrait and landscape screens.
  * Uses GPU-friendly scale & alpha only (no stacked 6-image overlays or heavy software rotationY).
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun AutoMovingMusicFlashDeck(
     tracks: List<Track>,
@@ -95,6 +99,7 @@ fun AutoMovingMusicFlashDeck(
     onPlayTrack: (Track, List<Track>) -> Unit,
     onToggleFavorite: (Track) -> Unit,
     onOpenCustomizeCards: (() -> Unit)? = null,
+    onOpenTrackOptions: ((Track) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     if (tracks.isEmpty()) return
@@ -144,9 +149,6 @@ fun AutoMovingMusicFlashDeck(
                 modifier = Modifier.fillMaxWidth()
             ) { page ->
                 val track = tracks.getOrNull(page) ?: return@HorizontalPager
-                val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
-                val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
-                val scale = 1f - (0.06f * absOffset)
                 val active = track.id == currentTrackId
 
                 Box(
@@ -154,20 +156,26 @@ fun AutoMovingMusicFlashDeck(
                         .fillMaxWidth()
                         .height(cardHeight)
                         .graphicsLayer {
+                            val pageOffset = ((pagerState.currentPage - page) + pagerState.currentPageOffsetFraction)
+                            val absOffset = pageOffset.absoluteValue.coerceIn(0f, 1f)
+                            val scale = 1f - (0.06f * absOffset)
                             scaleX = scale
                             scaleY = scale
                             alpha = 1f - (0.24f * absOffset)
                         }
                         .clip(RoundedCornerShape(24.dp))
                         .border(
-                            width = if (active || absOffset < 0.25f) 1.5.dp else 1.dp,
+                            width = if (active) 1.5.dp else 1.dp,
                             brush = Brush.linearGradient(
                                 if (active) listOf(NeonPurple, NeonCyan)
                                 else listOf(Color.White.copy(alpha = 0.24f), NeonCyan.copy(alpha = 0.24f))
                             ),
                             shape = RoundedCornerShape(24.dp)
                         )
-                        .clickable { onPlayTrack(track, tracks) }
+                        .combinedClickable(
+                            onClick = { onPlayTrack(track, tracks) },
+                            onLongClick = onOpenTrackOptions?.let { open -> { open(track) } }
+                        )
                         .testTag("hero_card_${track.id}")
                 ) {
                     ArtworkImage(
@@ -261,6 +269,22 @@ fun AutoMovingMusicFlashDeck(
                                     tint = if (track.isFavorite) NeonPurple else Color.White,
                                     modifier = Modifier.size(19.dp)
                                 )
+                            }
+                            if (onOpenTrackOptions != null) {
+                                IconButton(
+                                    onClick = { onOpenTrackOptions(track) },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .background(Color(0x880B0816), CircleShape)
+                                        .testTag("flash_hero_more_${track.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "More options for ${track.title}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                         }
                     }
