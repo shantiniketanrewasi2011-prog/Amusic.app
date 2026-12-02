@@ -9,10 +9,6 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <queries>
-        <provider android:authorities="androidx.car.app.connection" />
-    </queries>
-
     <application
         android:name=".AmusicApplication"
         android:allowBackup="true"
@@ -37,6 +33,14 @@
 
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="arythm"
+                    android:host="spotify-callback" />
+            </intent-filter>
         </activity>
 
         <service
@@ -47,6 +51,11 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
             </intent-filter>
         </service>
+
+        <provider
+            android:name=".player.StubCarConnectionProvider"
+            android:authorities="androidx.car.app.connection"
+            android:exported="true" />
     </application>
 
 </manifest>

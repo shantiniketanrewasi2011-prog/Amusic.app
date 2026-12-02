@@ -17,7 +17,9 @@ class AmusicApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        NetworkModule.initCache(cacheDir)
+        runCatching {
+            NetworkModule.initCache(cacheDir)
+        }
     }
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
@@ -30,7 +32,7 @@ class AmusicApplication : Application(), ImageLoaderFactory {
 
     override fun newImageLoader(): ImageLoader {
         return ImageLoader.Builder(this)
-            .okHttpClient { NetworkModule.okHttpClient }
+            .okHttpClient { NetworkModule.coilOkHttpClient }
             .bitmapConfig(Bitmap.Config.RGB_565)
             .allowHardware(true)
             .respectCacheHeaders(false)

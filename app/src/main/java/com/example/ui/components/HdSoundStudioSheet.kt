@@ -380,6 +380,59 @@ fun HdSoundStudioSheet(
                 }
             }
 
+            // Dedicated Bass, Mids, Treble Tone Controls
+            Text(
+                text = "Tone Controls (Bass / Mids / Treble)",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold)
+            )
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val toneControls = listOf(
+                        Triple("Bass", hdConfig.bassMb, { v: Int -> onUpdateHdConfig(hdConfig.copy(hdAudioEnabled = true, bassMb = v)) }),
+                        Triple("Mids", hdConfig.midsMb, { v: Int -> onUpdateHdConfig(hdConfig.copy(hdAudioEnabled = true, midsMb = v)) }),
+                        Triple("Treble", hdConfig.trebleMb, { v: Int -> onUpdateHdConfig(hdConfig.copy(hdAudioEnabled = true, trebleMb = v)) })
+                    )
+                    toneControls.forEachIndexed { idx, (label, levelMb, onChange) ->
+                        val dbLabel = String.format(Locale.US, "%+.1f dB", levelMb / 100f)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.width(62.dp)
+                            )
+                            Slider(
+                                value = levelMb.toFloat().coerceIn(minMb, maxMb),
+                                onValueChange = { newVal ->
+                                    onChange(newVal.roundToInt())
+                                },
+                                valueRange = minMb..maxMb,
+                                enabled = hdConfig.hdAudioEnabled,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("eq_tone_slider_$idx")
+                            )
+                            Text(
+                                text = dbLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.width(58.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
             // Bass Boost, 3D Spatial Virtualizer, HD Loudness Clarity

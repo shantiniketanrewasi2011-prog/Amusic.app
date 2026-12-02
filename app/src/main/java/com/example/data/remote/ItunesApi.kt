@@ -14,9 +14,11 @@ data class ItunesTrackDto(
     val artistName: String? = null,
     val collectionName: String? = null,
     val previewUrl: String? = null,
+    val episodeUrl: String? = null,
     val artworkUrl100: String? = null,
     val trackTimeMillis: Long? = null,
-    val primaryGenreName: String? = null
+    val primaryGenreName: String? = null,
+    val releaseDate: String? = null
 )
 
 interface ItunesApi {

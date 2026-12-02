@@ -33,19 +33,27 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,11 +83,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.local.AmusicSettings
+import com.example.data.remote.SpotifySyncHelper
 import com.example.model.AccentPalette
 import com.example.model.AppThemeMode
 import com.example.model.AppUpdateConfig
@@ -88,6 +98,7 @@ import com.example.model.CatalogProvider
 import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
 import com.example.model.SleepTimerOption
+import com.example.model.SpotifySyncProfile
 import org.json.JSONObject
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -115,11 +126,18 @@ fun SettingsScreen(
     onSaveAdminUpdateConfig: (AppUpdateConfig) -> Unit = {},
     onPreviewUpdateCard: () -> Unit = {},
     onCheckRemoteUpdate: (String) -> Unit = {},
+    spotifyProfile: SpotifySyncProfile = SpotifySyncProfile(),
+    isSyncingSpotify: Boolean = false,
+    onStartSpotifyOAuth: (String?) -> Unit = {},
+    onSyncSpotifyUrl: (String) -> Unit = {},
+    onRefreshSpotifySync: () -> Unit = {},
+    onDisconnectSpotify: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showDevModal by remember { mutableStateOf(false) }
     var showAdminPasswordModal by remember { mutableStateOf(false) }
     var showAdminPanelModal by remember { mutableStateOf(false) }
+    var showSpotifyConnectModal by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -245,6 +263,17 @@ fun SettingsScreen(
                     )
                 }
             }
+        }
+
+        // Connect Spotify · Music Taste Sync
+        item {
+            SpotifyConnectSettingsCard(
+                profile = spotifyProfile,
+                isSyncing = isSyncingSpotify,
+                onOpenConnect = { showSpotifyConnectModal = true },
+                onRefreshSync = onRefreshSpotifySync,
+                onDisconnect = onDisconnectSpotify
+            )
         }
 
         // Appearance & Material You
@@ -696,6 +725,320 @@ fun SettingsScreen(
             }
         )
     }
+
+    if (showSpotifyConnectModal) {
+        SpotifyConnectDialog(
+            currentProfile = spotifyProfile,
+            isSyncing = isSyncingSpotify,
+            onDismiss = { showSpotifyConnectModal = false },
+            onStartOAuth = { customClientId ->
+                showSpotifyConnectModal = false
+                onStartSpotifyOAuth(customClientId)
+            },
+            onSyncPublicUrl = { url ->
+                showSpotifyConnectModal = false
+                onSyncSpotifyUrl(url)
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SpotifyConnectSettingsCard(
+    profile: SpotifySyncProfile,
+    isSyncing: Boolean,
+    onOpenConnect: () -> Unit,
+    onRefreshSync: () -> Unit,
+    onDisconnect: () -> Unit
+) {
+    val spotifyGreen = remember { Color(0xFF1DB954) }
+    val cardBrush = remember(spotifyGreen) {
+        Brush.horizontalGradient(
+            listOf(
+                spotifyGreen.copy(alpha = 0.22f),
+                spotifyGreen.copy(alpha = 0.06f)
+            )
+        )
+    }
+
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 2.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .clickable(onClick = onOpenConnect)
+            .testTag("settings_spotify_connect_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(cardBrush)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = spotifyGreen.copy(alpha = 0.2f),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                color = spotifyGreen,
+                                strokeWidth = 2.2.dp,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (profile.isConnected) Icons.Filled.CheckCircle else Icons.Filled.LibraryMusic,
+                                contentDescription = "Spotify Taste Sync",
+                                tint = spotifyGreen,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (profile.isConnected) "Spotify Synced" else "Connect Spotify",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = if (profile.isConnected) spotifyGreen else MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = if (profile.isConnected) "ACTIVE" else "TASTE SYNC",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (profile.isConnected) Color.Black else MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (profile.isConnected) {
+                            "${profile.displayName} · ${profile.topArtists.size} artists, ${profile.topTracks.size} tracks synced"
+                        } else {
+                            "Sync your Spotify account or public playlist so Arythm recommends songs & albums matching your taste."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (profile.isConnected && profile.topArtists.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    profile.topArtists.take(5).forEach { artist ->
+                        AssistChip(
+                            onClick = onOpenConnect,
+                            label = { Text(artist, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onOpenConnect,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = spotifyGreen,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .minimumInteractiveComponentSize()
+                        .testTag("spotify_connect_btn")
+                ) {
+                    Icon(
+                        imageVector = if (profile.isConnected) Icons.Filled.Link else Icons.Filled.Sync,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (profile.isConnected) "Update Sync" else "Connect Spotify")
+                }
+
+                if (profile.isConnected) {
+                    OutlinedButton(
+                        onClick = onRefreshSync,
+                        enabled = !isSyncing,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("spotify_refresh_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Sync,
+                            contentDescription = "Refresh Spotify taste sync",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onDisconnect,
+                        enabled = !isSyncing,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("spotify_disconnect_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Disconnect Spotify",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpotifyConnectDialog(
+    currentProfile: SpotifySyncProfile,
+    isSyncing: Boolean,
+    onDismiss: () -> Unit,
+    onStartOAuth: (String?) -> Unit,
+    onSyncPublicUrl: (String) -> Unit
+) {
+    val configuredClientId = remember { SpotifySyncHelper.configuredBuildClientId() }
+    var spotifyUrlInput by remember { mutableStateOf(currentProfile.sourceUrl) }
+    var customClientIdInput by remember {
+        mutableStateOf(currentProfile.customClientId.ifBlank { configuredClientId })
+    }
+    var showOAuthClientField by remember {
+        mutableStateOf(configuredClientId.isBlank() && currentProfile.customClientId.isBlank())
+    }
+    val spotifyGreen = remember { Color(0xFF1DB954) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Filled.LibraryMusic,
+                contentDescription = "Connect Spotify",
+                tint = spotifyGreen
+            )
+        },
+        title = { Text("Sync Spotify Listening Taste") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Sync any public Spotify playlist, artist, or profile link immediately — or sign in via Spotify OAuth2 to auto-import your Top Artists & Recent Plays.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Text(
+                    text = "1. INSTANT PLAYLIST / PROFILE LINK SYNC",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+                OutlinedTextField(
+                    value = spotifyUrlInput,
+                    onValueChange = { spotifyUrlInput = it },
+                    label = { Text("open.spotify.com/playlist/... or /artist/...") },
+                    placeholder = { Text("https://open.spotify.com/playlist/...") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("spotify_link_input")
+                )
+                Button(
+                    onClick = { onSyncPublicUrl(spotifyUrlInput) },
+                    enabled = !isSyncing && spotifyUrlInput.trim().isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = spotifyGreen,
+                        contentColor = Color.Black
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("spotify_sync_link_submit_btn")
+                ) {
+                    Icon(Icons.Filled.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sync Spotify Link")
+                }
+
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+
+                Text(
+                    text = "2. SIGN IN WITH SPOTIFY ACCOUNT (OAUTH PKCE)",
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                if (showOAuthClientField) {
+                    OutlinedTextField(
+                        value = customClientIdInput,
+                        onValueChange = { customClientIdInput = it },
+                        label = { Text("Spotify App Client ID") },
+                        placeholder = { Text("Paste Client ID (Redirect: ${SpotifySyncHelper.REDIRECT_URI})") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("spotify_client_id_input")
+                    )
+                    Text(
+                        text = "Redirect URI: ${SpotifySyncHelper.REDIRECT_URI}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val effectiveId = customClientIdInput.trim().ifBlank { configuredClientId }
+                        if (effectiveId.isBlank()) {
+                            showOAuthClientField = true
+                        } else {
+                            onStartOAuth(effectiveId)
+                        }
+                    },
+                    enabled = !isSyncing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .minimumInteractiveComponentSize()
+                        .testTag("spotify_oauth_btn")
+                ) {
+                    Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Sign in with Spotify")
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.minimumInteractiveComponentSize()
+            ) {
+                Text("Close")
+            }
+        },
+        confirmButton = {}
+    )
 }
 
 @Composable

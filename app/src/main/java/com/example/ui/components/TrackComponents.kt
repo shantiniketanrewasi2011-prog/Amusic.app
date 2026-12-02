@@ -32,6 +32,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
@@ -100,6 +102,10 @@ import com.example.model.CuratedBollywoodPlaylist
 import com.example.model.Playlist
 import com.example.model.Track
 import java.io.File
+
+private val CardBottomScrimBrush = Brush.verticalGradient(
+    listOf(Color.Transparent, Color.Black.copy(alpha = 0.44f))
+)
 
 @Composable
 fun ProceduralArtworkFallback(
@@ -183,8 +189,8 @@ fun ArtworkImage(
                 .data(modelData)
                 .size(maxSizePx)
                 .precision(Precision.INEXACT)
-                .crossfade(true)
-                .memoryCacheKey(cleanUrl)
+                .crossfade(maxSizePx > 360)
+                .memoryCacheKey("${cleanUrl}_$maxSizePx")
                 .diskCacheKey(cleanUrl)
                 .build()
         }
@@ -288,41 +294,76 @@ fun TrackListItem(
     onAddToQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val containerColor = if (isCurrentTrack) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val defaultSurfaceColor = MaterialTheme.colorScheme.surfaceContainerLow
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val activeBgBrush = remember(primaryColor, tertiaryColor) {
+        Brush.horizontalGradient(
+            listOf(
+                primaryColor.copy(alpha = 0.22f),
+                tertiaryColor.copy(alpha = 0.10f)
+            )
+        )
+    }
+    val rowBgModifier = if (isCurrentTrack) {
+        Modifier.background(activeBgBrush)
     } else {
-        Color.Transparent
+        Modifier.background(defaultSurfaceColor.copy(alpha = 0.42f))
+    }
+    val rowBorder = if (isCurrentTrack) {
+        Modifier.border(
+            width = 1.dp,
+            color = primaryColor.copy(alpha = 0.52f),
+            shape = RoundedCornerShape(16.dp)
+        )
+    } else {
+        Modifier.border(
+            width = 0.6.dp,
+            color = outlineColor.copy(alpha = 0.22f),
+            shape = RoundedCornerShape(16.dp)
+        )
     }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(containerColor)
+            .padding(vertical = 3.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .then(rowBgModifier)
+            .then(rowBorder)
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .padding(horizontal = 8.dp, vertical = 7.dp)
             .testTag("track_item_${track.id}"),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(modifier = Modifier.size(48.dp)) {
+        Box(
+            modifier = Modifier
+                .size(50.dp)
+                .border(
+                    width = 0.75.dp,
+                    color = if (isCurrentTrack) primaryColor.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(11.dp)
+                )
+        ) {
             ArtworkImage(
                 artworkUrl = track.artworkUrl,
                 contentDescription = "${track.title} artwork",
                 modifier = Modifier.fillMaxSize(),
-                cornerRadius = 10.dp,
+                cornerRadius = 11.dp,
                 maxSizePx = 192
             )
             if (isCurrentTrack) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.52f)),
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Color.Black.copy(alpha = 0.56f)),
                     contentAlignment = Alignment.Center
                 ) {
                     EqualizerBars(
                         isPlaying = isPlaying,
-                        color = MaterialTheme.colorScheme.primary,
+                        color = primaryColor,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -432,24 +473,37 @@ fun TrackCardHorizontal(
     onMoreClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = if (isCurrentTrack) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f)
-        } else {
-            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.72f)
-        },
-        border = BorderStroke(
-            width = if (isCurrentTrack) 1.2.dp else 0.75.dp,
-            color = if (isCurrentTrack) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    val cardBorder = remember(isCurrentTrack, primaryColor, tertiaryColor, outlineColor) {
+        BorderStroke(
+            width = if (isCurrentTrack) 1.35.dp else 0.75.dp,
+            brush = if (isCurrentTrack) {
+                Brush.linearGradient(listOf(primaryColor, tertiaryColor))
             } else {
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.14f),
+                        outlineColor.copy(alpha = 0.28f)
+                    )
+                )
             }
-        ),
+        )
+    }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (isCurrentTrack) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.90f)
+        },
+        tonalElevation = if (isCurrentTrack) 6.dp else 2.dp,
+        shadowElevation = if (isCurrentTrack) 8.dp else 2.dp,
+        border = cardBorder,
         modifier = modifier
-            .width(160.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(162.dp)
+            .clip(RoundedCornerShape(20.dp))
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onMoreClick
@@ -473,11 +527,7 @@ fun TrackCardHorizontal(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(13.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.42f))
-                            )
-                        )
+                        .background(CardBottomScrimBrush)
                 )
                 if (track.isDownloaded) {
                     Surface(
@@ -566,13 +616,27 @@ fun CuratedPlaylistCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val playlistBorder = remember(primaryColor) {
+        BorderStroke(
+            width = 0.8.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.15f),
+                    primaryColor.copy(alpha = 0.25f)
+                )
+            )
+        )
+    }
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.74f),
-        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f),
+        tonalElevation = 2.dp,
+        shadowElevation = 3.dp,
+        border = playlistBorder,
         modifier = modifier
-            .width(156.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .width(158.dp)
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("curated_playlist_${playlist.id}")
     ) {
@@ -593,11 +657,7 @@ fun CuratedPlaylistCard(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(13.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
-                            )
-                        )
+                        .background(CardBottomScrimBrush)
                 )
                 Surface(
                     shape = CircleShape,
@@ -656,15 +716,32 @@ fun CuratedPlaylistCard(
 fun AlbumCardHorizontal(
     album: AlbumCollection,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isSaved: Boolean = false,
+    onToggleSave: (() -> Unit)? = null
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val albumBorder = remember(primaryColor, tertiaryColor) {
+        BorderStroke(
+            width = 0.9.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    primaryColor.copy(alpha = 0.42f),
+                    tertiaryColor.copy(alpha = 0.24f)
+                )
+            )
+        )
+    }
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
-        border = BorderStroke(0.85.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.92f),
+        tonalElevation = 3.dp,
+        shadowElevation = 4.dp,
+        border = albumBorder,
         modifier = modifier
             .width(168.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(onClick = onClick)
             .testTag("album_card_${album.id}")
     ) {
@@ -685,11 +762,7 @@ fun AlbumCardHorizontal(
                     modifier = Modifier
                         .fillMaxSize()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
-                            )
-                        )
+                        .background(CardBottomScrimBrush)
                 )
                 Surface(
                     shape = CircleShape,
@@ -712,7 +785,11 @@ fun AlbumCardHorizontal(
                         )
                         Text(
                             text = buildString {
-                                append("ALBUM")
+                                append(
+                                    if (album.sourceLabel.contains("Arythm", ignoreCase = true) ||
+                                        album.sourceLabel.contains("YouTube", ignoreCase = true)
+                                    ) "STUDIO" else "ALBUM"
+                                )
                                 if (album.year.isNotBlank()) {
                                     append(" · ")
                                     append(album.year)
@@ -722,6 +799,30 @@ fun AlbumCardHorizontal(
                             color = Color.White,
                             maxLines = 1
                         )
+                    }
+                }
+                if (onToggleSave != null) {
+                    IconButton(
+                        onClick = onToggleSave,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .minimumInteractiveComponentSize()
+                            .testTag("album_save_btn_${album.id}")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isSaved) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.68f),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (isSaved) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isSaved) "Remove ${album.title} from saved" else "Save ${album.title}",
+                                    tint = if (isSaved) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
                 Surface(
@@ -753,10 +854,11 @@ fun AlbumCardHorizontal(
             )
             Text(
                 text = buildString {
-                    append("Album · ")
                     append(album.artist)
                     if (album.tracks.size > 1) {
                         append(" · ${album.tracks.size} songs")
+                    } else if (album.year.isNotBlank()) {
+                        append(" · ${album.year}")
                     }
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -776,6 +878,7 @@ fun AlbumDetailSheet(
     isPlaying: Boolean,
     downloadingIds: Set<String>,
     isSaved: Boolean = false,
+    isLoadingTracks: Boolean = false,
     onToggleSaveAlbum: ((AlbumCollection) -> Unit)? = null,
     onDismiss: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
@@ -828,7 +931,21 @@ fun AlbumDetailSheet(
                             maxSizePx = 512
                         )
                     }
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (album.sourceLabel.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            modifier = Modifier.padding(bottom = 6.dp)
+                        ) {
+                            Text(
+                                text = album.sourceLabel.uppercase(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                     Text(
                         text = album.title,
                         style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
@@ -841,7 +958,7 @@ fun AlbumDetailSheet(
                         text = buildString {
                             append(album.artist)
                             if (album.year.isNotBlank()) append(" · ${album.year}")
-                            append(" · ${album.tracks.size} songs")
+                            if (album.tracks.isNotEmpty()) append(" · ${album.tracks.size} songs")
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -875,6 +992,7 @@ fun AlbumDetailSheet(
                         }
                         OutlinedButton(
                             onClick = { onShufflePlay(album.tracks) },
+                            enabled = album.tracks.isNotEmpty(),
                             shape = CircleShape,
                             modifier = Modifier
                                 .weight(1f)
@@ -888,6 +1006,7 @@ fun AlbumDetailSheet(
                             onClick = {
                                 album.tracks.firstOrNull()?.let { onPlayTrack(it, album.tracks) }
                             },
+                            enabled = album.tracks.isNotEmpty(),
                             shape = CircleShape,
                             modifier = Modifier
                                 .weight(1f)
@@ -905,18 +1024,50 @@ fun AlbumDetailSheet(
                 )
             }
 
-            items(album.tracks, key = { "alb_${album.id}_${it.id}" }, contentType = { "track_row" }) { track ->
-                Box(modifier = Modifier.padding(horizontal = 12.dp)) {
-                    TrackListItem(
-                        track = track,
-                        isCurrentTrack = track.id == currentTrackId,
-                        isPlaying = isPlaying,
-                        isDownloading = track.id in downloadingIds,
-                        onClick = { onPlayTrack(track, album.tracks) },
-                        onFavoriteClick = { onToggleFavorite(track) },
-                        onAddToQueue = { onAddToQueue(track) },
-                        onMoreClick = { onOpenTrackOptions(track) }
+            if (isLoadingTracks && album.tracks.isEmpty()) {
+                item(key = "album_loading_${album.id}") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 32.dp, horizontal = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(28.dp), strokeWidth = 2.6.dp)
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Syncing album tracks from ${album.sourceLabel}…",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else if (album.tracks.isEmpty()) {
+                item(key = "album_empty_${album.id}") {
+                    Text(
+                        text = "No playable tracks found for this album right now.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 28.dp, horizontal = 20.dp)
                     )
+                }
+            } else {
+                items(album.tracks, key = { "alb_${album.id}_${it.id}" }, contentType = { "track_row" }) { track ->
+                    Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+                        TrackListItem(
+                            track = track,
+                            isCurrentTrack = track.id == currentTrackId,
+                            isPlaying = isPlaying,
+                            isDownloading = track.id in downloadingIds,
+                            onClick = { onPlayTrack(track, album.tracks) },
+                            onFavoriteClick = { onToggleFavorite(track) },
+                            onAddToQueue = { onAddToQueue(track) },
+                            onMoreClick = { onOpenTrackOptions(track) }
+                        )
+                    }
                 }
             }
         }

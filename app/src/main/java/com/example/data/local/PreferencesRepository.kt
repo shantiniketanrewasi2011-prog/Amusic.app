@@ -20,6 +20,7 @@ import com.example.model.HdAudioConfig
 import com.example.model.PlayerStyle
 import com.example.model.RepeatModeOption
 import com.example.model.SavedPlaybackSession
+import com.example.model.SpotifySyncProfile
 import com.example.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -38,7 +39,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 private val Context.sessionDataStore: DataStore<Preferences> by preferencesDataStore(name = "arythm_session_prefs")
 
 data class AmusicSettings(
-    val themeMode: AppThemeMode = AppThemeMode.DARK,
+    val themeMode: AppThemeMode = AppThemeMode.LIGHT,
     val dynamicColor: Boolean = false,
     val accentPalette: AccentPalette = AccentPalette.ELECTRIC_ROSE,
     val playerStyle: PlayerStyle = PlayerStyle.MATERIAL_YOU,
@@ -99,8 +100,9 @@ class PreferencesRepository(private val context: Context) {
         // Selected Favorite Singers
         val SELECTED_SINGERS = stringPreferencesKey("selected_singers")
 
-        // YouTube Music / Spotify style Saved Albums
+        // Library Saved Albums & Spotify Taste Sync
         val SAVED_ALBUMS_JSON = stringPreferencesKey("saved_albums_json")
+        val SPOTIFY_PROFILE_JSON = stringPreferencesKey("spotify_profile_json")
     }
 
     private val safePrefsData: Flow<Preferences> = context.dataStore.data.catch { err ->
@@ -131,7 +133,7 @@ class PreferencesRepository(private val context: Context) {
         AmusicSettings(
             themeMode = prefs[Keys.THEME_MODE]?.let {
                 runCatching { AppThemeMode.valueOf(it) }.getOrNull()
-            } ?: AppThemeMode.DARK,
+            } ?: AppThemeMode.LIGHT,
             dynamicColor = prefs[Keys.DYNAMIC_COLOR] ?: false,
             accentPalette = prefs[Keys.ACCENT_PALETTE]?.let {
                 runCatching { AccentPalette.valueOf(it) }.getOrNull()
@@ -228,6 +230,24 @@ class PreferencesRepository(private val context: Context) {
         context.dataStore.edit { it[Keys.SELECTED_SINGERS] = clean.joinToString("|") }
     }
 
+    val spotifyProfileFlow: Flow<SpotifySyncProfile> = safePrefsData.map { prefs ->
+        decodeSpotifyProfile(prefs[Keys.SPOTIFY_PROFILE_JSON])
+    }.flowOn(Dispatchers.Default).distinctUntilChanged()
+
+    suspend fun getSpotifyProfileOnce(): SpotifySyncProfile = withContext(Dispatchers.IO) {
+        val raw = runCatching { safePrefsData.first()[Keys.SPOTIFY_PROFILE_JSON] }.getOrNull()
+        decodeSpotifyProfile(raw)
+    }
+
+    suspend fun saveSpotifyProfile(profile: SpotifySyncProfile) = withContext(Dispatchers.IO) {
+        val encoded = json.encodeToString(profile)
+        context.dataStore.edit { it[Keys.SPOTIFY_PROFILE_JSON] = encoded }
+    }
+
+    suspend fun clearSpotifyProfile() = withContext(Dispatchers.IO) {
+        context.dataStore.edit { it.remove(Keys.SPOTIFY_PROFILE_JSON) }
+    }
+
     val savedSessionFlow: Flow<SavedPlaybackSession> = safeSessionPrefsData.map { prefs ->
         decodeSession(prefs[Keys.SAVED_SESSION_JSON])
     }.flowOn(Dispatchers.Default).distinctUntilChanged()
@@ -293,6 +313,12 @@ class PreferencesRepository(private val context: Context) {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<AlbumCollection>>(raw) }
             .getOrDefault(emptyList())
+    }
+
+    private fun decodeSpotifyProfile(raw: String?): SpotifySyncProfile {
+        if (raw.isNullOrBlank()) return SpotifySyncProfile()
+        return runCatching { json.decodeFromString<SpotifySyncProfile>(raw) }
+            .getOrDefault(SpotifySyncProfile())
     }
 
     suspend fun setThemeMode(mode: AppThemeMode) {

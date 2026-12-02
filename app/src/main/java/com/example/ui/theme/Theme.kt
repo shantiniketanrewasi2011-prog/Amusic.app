@@ -15,7 +15,7 @@ import com.example.model.AppThemeMode
 
 @Composable
 fun AmusicTheme(
-    themeMode: AppThemeMode = AppThemeMode.DARK,
+    themeMode: AppThemeMode = AppThemeMode.LIGHT,
     dynamicColor: Boolean = false,
     accentPalette: AccentPalette = AccentPalette.ELECTRIC_ROSE,
     content: @Composable () -> Unit,

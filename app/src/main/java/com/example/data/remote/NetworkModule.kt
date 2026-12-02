@@ -16,11 +16,29 @@ object NetworkModule {
         .addLast(KotlinJsonAdapterFactory())
         .build()
 
+    private val sharedConnectionPool = okhttp3.ConnectionPool(12, 5, TimeUnit.MINUTES)
+
+    @Volatile
     var okHttpClient: OkHttpClient = buildOkHttpClient()
         private set
 
-    private fun buildOkHttpClient(cacheDir: java.io.File? = null): OkHttpClient {
+    @Volatile
+    var coilOkHttpClient: OkHttpClient = buildCoilOkHttpClient(null)
+        private set
+
+    private fun buildBaseBuilder(
+        cacheDir: java.io.File?,
+        maxRequests: Int,
+        maxRequestsPerHost: Int,
+        includeLogging: Boolean
+    ): OkHttpClient.Builder {
+        val dispatcher = okhttp3.Dispatcher().apply {
+            this.maxRequests = maxRequests
+            this.maxRequestsPerHost = maxRequestsPerHost
+        }
         val builder = OkHttpClient.Builder()
+            .dispatcher(dispatcher)
+            .connectionPool(sharedConnectionPool)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .followRedirects(true)
@@ -36,29 +54,51 @@ object NetworkModule {
                 }
                 chain.proceed(reqBuilder.build())
             }
-            .addInterceptor(
+        if (includeLogging) {
+            builder.addInterceptor(
                 HttpLoggingInterceptor().apply {
                     level = HttpLoggingInterceptor.Level.BASIC
                 }
             )
-
+        }
         if (cacheDir != null) {
             runCatching {
                 builder.cache(okhttp3.Cache(java.io.File(cacheDir, "http_cache"), 50L * 1024L * 1024L))
             }
         }
-        return builder.build()
+        return builder
+    }
+
+    private fun buildOkHttpClient(cacheDir: java.io.File? = null): OkHttpClient {
+        return buildBaseBuilder(
+            cacheDir = cacheDir,
+            maxRequests = 48,
+            maxRequestsPerHost = 10,
+            includeLogging = true
+        ).build()
+    }
+
+    private fun buildCoilOkHttpClient(cacheDir: java.io.File?): OkHttpClient {
+        return buildBaseBuilder(
+            cacheDir = cacheDir,
+            maxRequests = 64,
+            maxRequestsPerHost = 12,
+            includeLogging = false
+        ).build()
     }
 
     fun initCache(cacheDir: java.io.File) {
         runCatching {
             okHttpClient = buildOkHttpClient(cacheDir)
+            coilOkHttpClient = buildCoilOkHttpClient(cacheDir)
         }
     }
 
     private fun createRetrofit(baseUrl: String): Retrofit = Retrofit.Builder()
         .baseUrl(baseUrl)
-        .client(okHttpClient)
+        .callFactory(object : okhttp3.Call.Factory {
+            override fun newCall(request: okhttp3.Request): okhttp3.Call = okHttpClient.newCall(request)
+        })
         .addConverterFactory(MoshiConverterFactory.create(moshi))
         .build()
 
@@ -68,15 +108,21 @@ object NetworkModule {
         "https://discoveryprovider2.audius.co/"
     )
 
-    val audiusApis: List<AudiusApi> = audiusHosts.map { host ->
-        createRetrofit(host).create(AudiusApi::class.java)
+    val audiusApis: List<AudiusApi> by lazy {
+        audiusHosts.map { host ->
+            createRetrofit(host).create(AudiusApi::class.java)
+        }
     }
 
-    val itunesApi: ItunesApi = createRetrofit("https://itunes.apple.com/")
-        .create(ItunesApi::class.java)
+    val itunesApi: ItunesApi by lazy {
+        createRetrofit("https://itunes.apple.com/")
+            .create(ItunesApi::class.java)
+    }
 
-    val lrcLibApi: LrcLibApi = createRetrofit("https://lrclib.net/")
-        .create(LrcLibApi::class.java)
+    val lrcLibApi: LrcLibApi by lazy {
+        createRetrofit("https://lrclib.net/")
+            .create(LrcLibApi::class.java)
+    }
 
     const val CLOUD_UPDATE_ENDPOINT = "https://api.restful-api.dev/objects/ff808181a09d98f701a21c88c6696303"
 

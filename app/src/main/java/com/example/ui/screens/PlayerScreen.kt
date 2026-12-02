@@ -16,9 +16,12 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -103,6 +106,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -124,8 +128,12 @@ import kotlin.math.abs
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -210,7 +218,9 @@ fun PlayerScreen(
     onMoveQueueItem: (Int, Int) -> Unit = { _, _ -> },
     onClearUpcomingQueue: () -> Unit = {},
     onShuffleUpcomingQueue: () -> Unit = {},
+    onFillAiQueue: () -> Unit = {},
     onSaveQueueAsPlaylist: (String) -> Unit = {},
+    onToggleAutoQueue: (Boolean) -> Unit = {},
     onRetryLyrics: (Track) -> Unit,
     onTranslateLyrics: (Track, String) -> Unit,
     onClearTranslation: () -> Unit
@@ -241,18 +251,44 @@ fun PlayerScreen(
     val totalDuration = playerState.durationMs.takeIf { it > 0L }
         ?: (track.durationSec.coerceAtLeast(1) * 1000L)
 
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val backgroundColor = MaterialTheme.colorScheme.background
+    val playerBgBrush = remember(primaryColor, tertiaryColor, backgroundColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                primaryColor.copy(alpha = 0.30f),
+                tertiaryColor.copy(alpha = 0.12f),
+                backgroundColor,
+                backgroundColor
+            )
+        )
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                        MaterialTheme.colorScheme.background,
-                        MaterialTheme.colorScheme.background
-                    )
+            .background(playerBgBrush)
+            .drawWithCache {
+                val topLeftOrb = Offset(size.width * 0.2f, size.height * 0.22f)
+                val topLeftRadius = size.width * 0.65f
+                val orb1 = Brush.radialGradient(
+                    colors = listOf(primaryColor.copy(alpha = 0.22f), Color.Transparent),
+                    center = topLeftOrb,
+                    radius = topLeftRadius
                 )
-            )
+                val midRightOrb = Offset(size.width * 0.85f, size.height * 0.42f)
+                val midRightRadius = size.width * 0.58f
+                val orb2 = Brush.radialGradient(
+                    colors = listOf(tertiaryColor.copy(alpha = 0.16f), Color.Transparent),
+                    center = midRightOrb,
+                    radius = midRightRadius
+                )
+                onDrawBehind {
+                    drawCircle(brush = orb1, radius = topLeftRadius, center = topLeftOrb)
+                    drawCircle(brush = orb2, radius = midRightRadius, center = midRightOrb)
+                }
+            }
             .windowInsetsPadding(WindowInsets.statusBars)
             .windowInsetsPadding(WindowInsets.navigationBars)
             .testTag("player_screen")
@@ -480,7 +516,7 @@ fun PlayerScreen(
                             positionMsFlow = positionMsFlow,
                             totalDuration = totalDuration,
                             playerState = playerState,
-                            useLightTrack = true,
+                            useLightTrack = false,
                             onSeekTo = onSeekTo
                         )
 
@@ -515,7 +551,7 @@ fun PlayerScreen(
 
                             Surface(
                                 shape = RoundedCornerShape(22.dp),
-                                color = Color.White,
+                                color = MaterialTheme.colorScheme.primary,
                                 shadowElevation = 8.dp,
                                 modifier = Modifier
                                     .size(mainBtnSize)
@@ -526,7 +562,7 @@ fun PlayerScreen(
                                 Box(contentAlignment = Alignment.Center) {
                                     if (playerState.isBuffering) {
                                         CircularProgressIndicator(
-                                            color = Color(0xFF141218),
+                                            color = MaterialTheme.colorScheme.onPrimary,
                                             strokeWidth = 3.dp,
                                             modifier = Modifier.size(26.dp)
                                         )
@@ -534,7 +570,7 @@ fun PlayerScreen(
                                         Icon(
                                             imageVector = if (playerState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                             contentDescription = if (playerState.isPlaying) "Pause" else "Play",
-                                            tint = Color(0xFF141218),
+                                            tint = MaterialTheme.colorScheme.onPrimary,
                                             modifier = Modifier.size(if (isCompactHeight) 30.dp else 36.dp)
                                         )
                                     }
@@ -637,9 +673,10 @@ fun PlayerScreen(
 
                     Surface(
                         shape = CircleShape,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .clickable { onOpenOptions(track) }
                             .testTag("player_more_btn")
@@ -648,7 +685,7 @@ fun PlayerScreen(
                             Icon(
                                 imageVector = Icons.Filled.MoreVert,
                                 contentDescription = "More song options",
-                                tint = Color(0xFF141218)
+                                tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -968,8 +1005,18 @@ fun PlayerScreen(
                 Spacer(modifier = Modifier.height(12.dp))
 
                 Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.88f),
+                    tonalElevation = 4.dp,
+                    border = BorderStroke(
+                        width = 0.85.dp,
+                        brush = Brush.horizontalGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.16f),
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            )
+                        )
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -1227,10 +1274,113 @@ fun PlayerScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (playerState.autoCreateQueueEnabled) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                    },
+                    border = BorderStroke(
+                        0.75.dp,
+                        if (playerState.autoCreateQueueEnabled) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                        } else {
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                        }
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            if (playerState.isAutoQueueing || playerState.isSparkingFlow) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = if (playerState.autoCreateQueueEnabled) {
+                                        "AI Auto-Queue · ${playerState.flowVibeLabel}"
+                                    } else {
+                                        "AI Auto-Queue Paused"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = when {
+                                        playerState.isAutoQueueing || playerState.isSparkingFlow ->
+                                            "AI is adding matching zero-repeat tracks…"
+                                        playerState.autoCreateQueueEnabled ->
+                                            "Auto-queues Desi & vibe-matched songs at end"
+                                        else ->
+                                            "Turn on to keep endless AI picks playing"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = playerState.autoCreateQueueEnabled,
+                            onCheckedChange = onToggleAutoQueue,
+                            modifier = Modifier.testTag("queue_ai_auto_switch")
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    AssistChip(
+                        onClick = onFillAiQueue,
+                        enabled = !playerState.isAutoQueueing && !playerState.isSparkingFlow,
+                        leadingIcon = {
+                            if (playerState.isAutoQueueing || playerState.isSparkingFlow) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = if (playerState.isAutoQueueing) "Adding…" else "+ 25 AI",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        },
+                        modifier = Modifier.testTag("queue_fill_ai_btn")
+                    )
                     AssistChip(
                         onClick = onShuffleUpcomingQueue,
                         leadingIcon = {
@@ -1282,6 +1432,14 @@ fun PlayerScreen(
                 val queueListState = rememberLazyListState()
                 val hapticFeedback = LocalHapticFeedback.current
                 val currentQueueState by rememberUpdatedState(playerState.queue)
+                val queueKeys = remember(playerState.queue) {
+                    val counts = HashMap<String, Int>(playerState.queue.size)
+                    playerState.queue.map { track ->
+                        val c = (counts[track.id] ?: 0) + 1
+                        counts[track.id] = c
+                        if (c == 1) "q_${track.id}" else "q_${track.id}_dup$c"
+                    }
+                }
                 var draggedIndex by remember { mutableStateOf<Int?>(null) }
                 var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
@@ -1294,8 +1452,10 @@ fun PlayerScreen(
                 ) {
                     itemsIndexed(
                         items = playerState.queue,
-                        key = { index, item -> "q_${index}_${item.id}" }
+                        key = { index, _ -> queueKeys[index] }
                     ) { index, item ->
+                        val itemKey = queueKeys[index]
+                        val currentItemIndex by rememberUpdatedState(index)
                         val active = index == playerState.currentIndex
                         val isDragged = draggedIndex == index
                         val itemDownloading = item.id in downloadingIds
@@ -1326,11 +1486,11 @@ fun PlayerScreen(
                                         scaleY = 1.02f
                                     }
                                 }
-                                .pointerInput(index, playerState.queue.size) {
+                                .pointerInput(itemKey, playerState.queue.size) {
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                            draggedIndex = index
+                                            draggedIndex = currentItemIndex
                                             dragDeltaY = 0f
                                         },
                                         onDragEnd = {
@@ -1493,24 +1653,48 @@ fun PlayerScreen(
             onDismissRequest = { showSleepDialog = false },
             title = { Text("Sleep Timer") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SleepTimerOption.entries.forEach { option ->
                         val selected = playerState.activeSleepTimer == option
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                width = if (selected) 1.dp else 0.7.dp,
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(14.dp))
                                 .clickable {
                                     onSelectSleepTimer(option)
                                     showSleepDialog = false
                                 }
                         ) {
-                            Text(
-                                text = option.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = "Selected",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -1725,18 +1909,68 @@ private fun PlayerCenterStage(
                         compactLandscape = compactLandscape
                     )
                 } else {
+                    val primaryColor = MaterialTheme.colorScheme.primary
+                    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+                    val artScale by animateFloatAsState(
+                        targetValue = if (playerState.isPlaying) 1.0f else 0.94f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessLow
+                        ),
+                        label = "player_art_scale"
+                    )
                     BoxWithConstraints(
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val haloRadius = minOf(size.width, size.height) * 0.56f
+                                val c = Offset(size.width / 2f, size.height / 2f)
+                                val haloBrush = Brush.radialGradient(
+                                    colors = listOf(
+                                        primaryColor.copy(alpha = if (playerState.isPlaying) 0.28f else 0.14f),
+                                        tertiaryColor.copy(alpha = if (playerState.isPlaying) 0.14f else 0.06f),
+                                        Color.Transparent
+                                    ),
+                                    center = c,
+                                    radius = haloRadius
+                                )
+                                onDrawBehind {
+                                    drawCircle(brush = haloBrush, radius = haloRadius, center = c)
+                                }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         val side = minOf(maxWidth * 0.88f, maxHeight * 0.92f)
-                        ArtworkImage(
-                            artworkUrl = track.artworkUrl,
-                            contentDescription = "${track.title} cover art",
-                            modifier = Modifier.size(side),
-                            cornerRadius = if (compactLandscape) 20.dp else 26.dp,
-                            maxSizePx = 720
-                        )
+                        val artCorner = if (compactLandscape) 22.dp else 28.dp
+                        Surface(
+                            shape = RoundedCornerShape(artCorner),
+                            tonalElevation = 8.dp,
+                            shadowElevation = if (playerState.isPlaying) 20.dp else 10.dp,
+                            border = BorderStroke(
+                                width = 1.2.dp,
+                                brush = Brush.linearGradient(
+                                    listOf(
+                                        Color.White.copy(alpha = 0.24f),
+                                        primaryColor.copy(alpha = if (playerState.isPlaying) 0.55f else 0.22f),
+                                        tertiaryColor.copy(alpha = 0.24f)
+                                    )
+                                )
+                            ),
+                            modifier = Modifier
+                                .size(side)
+                                .graphicsLayer {
+                                    scaleX = artScale
+                                    scaleY = artScale
+                                }
+                        ) {
+                            ArtworkImage(
+                                artworkUrl = track.artworkUrl,
+                                contentDescription = "${track.title} cover art",
+                                modifier = Modifier.fillMaxSize(),
+                                cornerRadius = artCorner,
+                                maxSizePx = 720
+                            )
+                        }
                     }
                 }
             }
@@ -2760,8 +2994,13 @@ private fun EchoSquareActionButton(
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) Color.White else MaterialTheme.colorScheme.surfaceContainerHigh,
-        contentColor = if (highlighted) Color(0xFF141218) else MaterialTheme.colorScheme.onSurface,
+        color = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        border = if (!highlighted) {
+            BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        } else {
+            null
+        },
         modifier = Modifier
             .size(48.dp)
             .clip(RoundedCornerShape(14.dp))
@@ -2808,18 +3047,41 @@ private fun MusicFlowStage(
     onSparkFlow: (String?) -> Unit
 ) {
     val flowVibes = remember {
-        listOf("Auto Match", "Energy Boost", "Midnight Chill", "Romantic", "Punjabi")
+        listOf(
+            "Auto Match",
+            "Bollywood",
+            "Punjabi",
+            "Haryanvi",
+            "Bhojpuri",
+            "Romantic",
+            "Energy Boost",
+            "Midnight Chill"
+        )
     }
-    val pulseTransition = rememberInfiniteTransition(label = "music_flow_pulse")
-    val haloScale by pulseTransition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = if (isPlaying) 1.09f else 1.01f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "flow_halo_scale"
-    )
+    val staticHaloState: State<Float> = remember { mutableFloatStateOf(1.0f) }
+    val haloScaleState: State<Float> = if (isPlaying) {
+        val pulseTransition = rememberInfiniteTransition(label = "music_flow_pulse")
+        pulseTransition.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.09f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1500, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "flow_halo_scale"
+        )
+    } else {
+        staticHaloState
+    }
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val haloBrush = remember(primaryColor, isPlaying) {
+        Brush.radialGradient(
+            listOf(
+                primaryColor.copy(alpha = if (isPlaying) 0.34f else 0.14f),
+                Color.Transparent
+            )
+        )
+    }
 
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2838,18 +3100,12 @@ private fun MusicFlowStage(
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
-                        scaleX = haloScale
-                        scaleY = haloScale
+                        val s = haloScaleState.value
+                        scaleX = s
+                        scaleY = s
                     }
                     .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                MaterialTheme.colorScheme.primary.copy(alpha = if (isPlaying) 0.34f else 0.14f),
-                                Color.Transparent
-                            )
-                        )
-                    )
+                    .background(haloBrush)
             )
             Box(
                 modifier = Modifier
@@ -2987,7 +3243,7 @@ private fun MusicFlowStage(
                 Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
             }
             Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isSparkingFlow) "Tuning TinyFish Flow…" else "Refresh TinyFish AI Flow")
+            Text(if (isSparkingFlow) "Tuning AI Auto-Queue…" else "Refresh AI Flow")
         }
     }
 }
@@ -3188,9 +3444,20 @@ private fun VinylGlassArtwork(
                             )
                         )
                     )
+                    .drawBehind {
+                        val grooveColor = Color.White.copy(alpha = 0.08f)
+                        val maxR = size.minDimension / 2f
+                        listOf(0.92f, 0.84f, 0.76f).forEach { factor ->
+                            drawCircle(
+                                color = grooveColor,
+                                radius = maxR * factor,
+                                style = Stroke(width = 1.2f)
+                            )
+                        }
+                    }
                     .border(
                         width = 2.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
                         shape = CircleShape
                     ),
                 contentAlignment = Alignment.Center

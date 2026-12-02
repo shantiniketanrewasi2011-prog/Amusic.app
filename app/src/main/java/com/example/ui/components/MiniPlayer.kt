@@ -3,7 +3,9 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,17 +87,37 @@ fun MiniPlayerBar(
 ) {
     val track = playerState.currentTrack ?: return
 
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val borderBrush = if (playerState.isPlaying) {
+        Brush.horizontalGradient(
+            listOf(
+                primaryColor.copy(alpha = 0.65f),
+                tertiaryColor.copy(alpha = 0.45f),
+                primaryColor.copy(alpha = 0.30f)
+            )
+        )
+    } else {
+        Brush.horizontalGradient(
+            listOf(
+                Color.White.copy(alpha = 0.18f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            )
+        )
+    }
+
     Surface(
         onClick = onOpenPlayer,
         modifier = modifier
             .widthIn(max = 520.dp)
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = 14.dp, vertical = 4.dp)
             .testTag("mini_player_bar"),
         shape = CircleShape,
-        tonalElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp,
+        border = BorderStroke(1.dp, borderBrush),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -104,13 +126,24 @@ fun MiniPlayerBar(
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ArtworkImage(
-                    artworkUrl = track.artworkUrl,
-                    contentDescription = "${track.title} album art",
-                    modifier = Modifier.size(44.dp),
-                    cornerRadius = 22.dp,
-                    maxSizePx = 160
-                )
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .border(
+                            width = 1.2.dp,
+                            color = if (playerState.isPlaying) primaryColor.copy(alpha = 0.78f) else Color.White.copy(alpha = 0.16f),
+                            shape = CircleShape
+                        )
+                        .padding(1.5.dp)
+                ) {
+                    ArtworkImage(
+                        artworkUrl = track.artworkUrl,
+                        contentDescription = "${track.title} album art",
+                        modifier = Modifier.size(43.dp),
+                        cornerRadius = 22.dp,
+                        maxSizePx = 160
+                    )
+                }
 
                 Spacer(modifier = Modifier.width(10.dp))
 
@@ -166,8 +199,8 @@ fun MiniPlayerBar(
                     isBuffering = playerState.isBuffering,
                     playIcon = Icons.Filled.PlayArrow,
                     pauseIcon = Icons.Filled.Pause,
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF0E0C16),
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     size = 48.dp,
                     iconSize = 22.dp,
                     onClick = onTogglePlayPause,
@@ -407,8 +440,8 @@ fun SpotifyTabletSidebar(
                                 isBuffering = playerState.isBuffering,
                                 playIcon = Icons.Filled.PlayArrow,
                                 pauseIcon = Icons.Filled.Pause,
-                                containerColor = Color.White,
-                                contentColor = Color(0xFF0E0C16),
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
                                 size = 48.dp,
                                 iconSize = 24.dp,
                                 onClick = onTogglePlayPause,

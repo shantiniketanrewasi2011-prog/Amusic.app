@@ -23,6 +23,10 @@ import com.example.model.SavedPlaybackSession
 import com.example.model.SleepTimerOption
 import com.example.model.Track
 import com.example.model.TrackSource
+import com.example.model.deduplicateTracksBySongKey
+import com.example.model.normalizeSongKey
+import com.example.model.normalizeTrackKey
+import com.example.model.titlesLooselyMatch
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import kotlinx.coroutines.CompletableDeferred
@@ -66,6 +70,8 @@ data class PlayerUiState(
     val activeSleepTimer: SleepTimerOption = SleepTimerOption.OFF,
     val isSparkingFlow: Boolean = false,
     val flowVibeLabel: String = "Auto Match",
+    val autoCreateQueueEnabled: Boolean = true,
+    val isAutoQueueing: Boolean = false,
     val errorMessage: String? = null
 )
 
@@ -116,6 +122,7 @@ class PlaybackController(
     private var navSnapshot: SavedPlaybackSession = SavedPlaybackSession()
 
     var onRepeatModePersisted: ((RepeatModeOption) -> Unit)? = null
+    var aiAutoQueueProvider: (suspend (seedTrack: Track, currentQueue: List<Track>, vibeLabel: String) -> Pair<String?, List<Track>>)? = null
 
     fun getPlayer(): Player? = mediaController
 
@@ -188,7 +195,8 @@ class PlaybackController(
             if (matchedTrack != null &&
                 autoCreateQueue &&
                 _state.value.repeatMode == RepeatModeOption.OFF &&
-                idx >= queue.lastIndex - 1
+                idx >= queue.lastIndex - 5 &&
+                !_state.value.isAutoQueueing
             ) {
                 autoAppendRelatedTracks(matchedTrack)
             }
@@ -428,6 +436,7 @@ class PlaybackController(
 
     fun setAutoCreateQueue(enabled: Boolean) {
         autoCreateQueue = enabled
+        _state.update { it.copy(autoCreateQueueEnabled = enabled) }
     }
 
     fun setSleepFadeOutEnabled(enabled: Boolean) {
@@ -448,7 +457,11 @@ class PlaybackController(
         PlaybackService.applyHdAudioConfig(config)
     }
 
-    fun playTrack(track: Track, queue: List<Track> = listOf(track)) {
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = listOf(track),
+        skipInitialAutoAppend: Boolean = false
+    ) {
         playJob?.cancel()
         autoQueueJob?.cancel()
         videoLookupJob?.cancel()
@@ -501,63 +514,117 @@ class PlaybackController(
             }
             scheduleSessionSave()
 
-            if (autoCreateQueue && resolvedQueue.size - startIndex <= 3) {
+            if (autoCreateQueue && !skipInitialAutoAppend && resolvedQueue.size - startIndex <= 6) {
                 autoAppendRelatedTracks(activeTrack)
             }
         }
     }
 
+    fun extendQueueWithAiNow() {
+        val current = _state.value.currentTrack ?: return
+        autoAppendRelatedTracks(current)
+    }
+
     private fun autoAppendRelatedTracks(seedTrack: Track) {
         autoQueueJob?.cancel()
         autoQueueJob = scope.launch {
-            val existingIds = _state.value.queue.map { it.id }.toSet()
-            val related = repository.fetchRelatedTracks(seedTrack, excludeIds = existingIds, limit = 12)
-            if (related.isEmpty()) return@launch
-            val currentActiveId = _state.value.currentTrack?.id ?: return@launch
-            if (currentActiveId != seedTrack.id && _state.value.queue.none { it.id == seedTrack.id }) {
-                return@launch
-            }
+            _state.update { it.copy(isAutoQueueing = true) }
+            try {
+                val currentQueue = _state.value.queue
+                val existingIds = currentQueue.map { it.id }.toSet()
+                val aiResult = aiAutoQueueProvider?.let { provider ->
+                    runCatching {
+                        provider.invoke(seedTrack, currentQueue, _state.value.flowVibeLabel)
+                    }.getOrNull()
+                }
+                val detectedVibe = aiResult?.first?.takeIf { it.isNotBlank() }
+                val related = aiResult?.second?.takeIf { it.isNotEmpty() }
+                    ?: repository.fetchRelatedTracks(seedTrack, excludeIds = existingIds, limit = 24)
+                if (related.isEmpty()) return@launch
+                val currentActiveId = _state.value.currentTrack?.id ?: return@launch
+                if (currentActiveId != seedTrack.id && _state.value.queue.none { it.id == seedTrack.id }) {
+                    return@launch
+                }
 
-            val latestIds = _state.value.queue.map { it.id }.toSet()
-            val offlineMap = repository.resolveOfflinePathsMap()
-            val fresh = related
-                .filter { it.id !in latestIds }
-                .map { item ->
+                val latestQueue = _state.value.queue
+                val latestIds = latestQueue.map { it.id }.toSet()
+                val latestKeys = latestQueue.map { normalizeTrackKey(it) }.filter { it.isNotEmpty() }.toSet()
+                val latestTitles = latestQueue.map { it.title }
+                val offlineMap = repository.resolveOfflinePathsMap()
+                val fresh = deduplicateTracksBySongKey(
+                    tracks = related,
+                    extraExcludedIds = latestIds,
+                    extraExcludedKeys = latestKeys,
+                    extraExcludedTitles = latestTitles
+                ).map { item ->
                     val offlinePath = offlineMap[item.id]
                     if (offlinePath != null) item.copy(localPath = offlinePath) else item
                 }
-            if (fresh.isEmpty()) return@launch
+                if (fresh.isEmpty()) return@launch
 
-            val controller = ensureController() ?: return@launch
-            _state.update { it.copy(queue = it.queue + fresh) }
-            controller.addMediaItems(fresh.map { it.toMediaItem() })
-            scheduleSessionSave()
+                val controller = ensureController() ?: return@launch
+                _state.update {
+                    it.copy(
+                        queue = it.queue + fresh,
+                        flowVibeLabel = detectedVibe ?: it.flowVibeLabel
+                    )
+                }
+                controller.addMediaItems(fresh.map { it.toMediaItem() })
+                scheduleSessionSave()
+            } finally {
+                _state.update { it.copy(isAutoQueueing = false) }
+            }
         }
     }
 
     private fun autoExtendAndAdvanceIfEnded(seedTrack: Track) {
         autoQueueJob?.cancel()
         autoQueueJob = scope.launch {
-            val existingIds = _state.value.queue.map { it.id }.toSet()
-            val related = repository.fetchRelatedTracks(seedTrack, excludeIds = existingIds, limit = 10)
-            if (related.isEmpty()) return@launch
-            val offlineMap = repository.resolveOfflinePathsMap()
-            val fresh = related.filter { it.id !in existingIds }.map { item ->
-                val offlinePath = offlineMap[item.id]
-                if (offlinePath != null) item.copy(localPath = offlinePath) else item
-            }
-            if (fresh.isEmpty()) return@launch
+            _state.update { it.copy(isAutoQueueing = true) }
+            try {
+                val currentQueue = _state.value.queue
+                val existingIds = currentQueue.map { it.id }.toSet()
+                val existingKeys = currentQueue.map { normalizeTrackKey(it) }.filter { it.isNotEmpty() }.toSet()
+                val existingTitles = currentQueue.map { it.title }
+                val aiResult = aiAutoQueueProvider?.let { provider ->
+                    runCatching {
+                        provider.invoke(seedTrack, currentQueue, _state.value.flowVibeLabel)
+                    }.getOrNull()
+                }
+                val detectedVibe = aiResult?.first?.takeIf { it.isNotBlank() }
+                val related = aiResult?.second?.takeIf { it.isNotEmpty() }
+                    ?: repository.fetchRelatedTracks(seedTrack, excludeIds = existingIds, limit = 24)
+                if (related.isEmpty()) return@launch
+                val offlineMap = repository.resolveOfflinePathsMap()
+                val fresh = deduplicateTracksBySongKey(
+                    tracks = related,
+                    extraExcludedIds = existingIds,
+                    extraExcludedKeys = existingKeys,
+                    extraExcludedTitles = existingTitles
+                ).map { item ->
+                    val offlinePath = offlineMap[item.id]
+                    if (offlinePath != null) item.copy(localPath = offlinePath) else item
+                }
+                if (fresh.isEmpty()) return@launch
 
-            val controller = ensureController() ?: return@launch
-            val nextIdx = _state.value.queue.size
-            _state.update { it.copy(queue = it.queue + fresh) }
-            controller.addMediaItems(fresh.map { it.toMediaItem() })
-            if (nextIdx < controller.mediaItemCount) {
-                controller.seekToDefaultPosition(nextIdx)
-                controller.prepare()
-                controller.play()
+                val controller = ensureController() ?: return@launch
+                val nextIdx = _state.value.queue.size
+                _state.update {
+                    it.copy(
+                        queue = it.queue + fresh,
+                        flowVibeLabel = detectedVibe ?: it.flowVibeLabel
+                    )
+                }
+                controller.addMediaItems(fresh.map { it.toMediaItem() })
+                if (nextIdx < controller.mediaItemCount) {
+                    controller.seekToDefaultPosition(nextIdx)
+                    controller.prepare()
+                    controller.play()
+                }
+                scheduleSessionSave()
+            } finally {
+                _state.update { it.copy(isAutoQueueing = false) }
             }
-            scheduleSessionSave()
         }
     }
 
@@ -660,20 +727,46 @@ class PlaybackController(
         if (newTracks.isEmpty()) return
         scope.launch {
             val current = _state.value.currentTrack
-            val combined = if (current != null) listOf(current) + newTracks.filter { it.id != current.id } else newTracks
+            val currentIdx = _state.value.currentIndex.coerceAtLeast(0)
+            val keptPrefix = if (current != null && _state.value.queue.isNotEmpty()) {
+                _state.value.queue.take((currentIdx + 1).coerceAtMost(_state.value.queue.size))
+            } else {
+                listOfNotNull(current)
+            }
+            val excludedIds = keptPrefix.map { it.id }.toSet()
+            val excludedKeys = keptPrefix.map { normalizeTrackKey(it) }.filter { it.isNotEmpty() }.toSet()
+            val excludedTitles = keptPrefix.map { it.title }
+            val dedupedUpcoming = deduplicateTracksBySongKey(
+                tracks = newTracks,
+                extraExcludedIds = excludedIds,
+                extraExcludedKeys = excludedKeys,
+                extraExcludedTitles = excludedTitles
+            )
+            if (current != null && dedupedUpcoming.isEmpty()) return@launch
+
             val controller = ensureController() ?: return@launch
             if (current != null) {
                 val count = controller.mediaItemCount
-                val currentIdx = controller.currentMediaItemIndex.coerceAtLeast(0)
-                if (currentIdx + 1 < count) {
-                    controller.removeMediaItems(currentIdx + 1, count)
+                val liveIdx = controller.currentMediaItemIndex.coerceAtLeast(0)
+                if (liveIdx + 1 < count) {
+                    controller.removeMediaItems(liveIdx + 1, count)
                 }
-                val upcoming = combined.drop(1)
-                controller.addMediaItems(upcoming.map { it.toMediaItem() })
-                _state.update { it.copy(queue = listOf(current) + upcoming, currentIndex = currentIdx) }
+                val offlineMap = repository.resolveOfflinePathsMap()
+                val resolvedUpcoming = dedupedUpcoming.map { item ->
+                    val offlinePath = offlineMap[item.id]
+                    if (offlinePath != null) item.copy(localPath = offlinePath) else item
+                }
+                controller.addMediaItems(resolvedUpcoming.map { it.toMediaItem() })
+                _state.update {
+                    it.copy(
+                        queue = keptPrefix + resolvedUpcoming,
+                        currentIndex = keptPrefix.lastIndex.coerceAtLeast(0)
+                    )
+                }
                 scheduleSessionSave()
             } else {
-                playTrack(combined.first(), combined)
+                val unique = deduplicateTracksBySongKey(newTracks)
+                if (unique.isNotEmpty()) playTrack(unique.first(), unique)
             }
         }
     }
@@ -685,6 +778,15 @@ class PlaybackController(
                 playTrack(track, listOf(track))
                 return@launch
             }
+            val activeFrom = _state.value.currentIndex.coerceAtLeast(0).coerceAtMost(currentQueue.lastIndex)
+            val trackKey = normalizeTrackKey(track).ifBlank { normalizeSongKey(track.title) }
+            val alreadyQueued = currentQueue.drop(activeFrom).any {
+                it.id == track.id ||
+                    (trackKey.isNotEmpty() && normalizeTrackKey(it) == trackKey) ||
+                    titlesLooselyMatch(it.title, track.title)
+            }
+            if (alreadyQueued) return@launch
+
             val controller = ensureController()
             val offlinePath = repository.resolveOfflinePath(track.id)
             val resolved = if (offlinePath != null) track.copy(localPath = offlinePath) else track
@@ -701,6 +803,28 @@ class PlaybackController(
                 playTrack(track, listOf(track))
                 return@launch
             }
+            val currentIdx = _state.value.currentIndex.coerceAtLeast(0)
+            val trackKey = normalizeTrackKey(track).ifBlank { normalizeSongKey(track.title) }
+            if (currentQueue.getOrNull(currentIdx)?.let {
+                    it.id == track.id ||
+                        (trackKey.isNotEmpty() && normalizeTrackKey(it) == trackKey) ||
+                        titlesLooselyMatch(it.title, track.title)
+                } == true
+            ) {
+                return@launch
+            }
+            // Remove any upcoming duplicate before inserting at next slot
+            val duplicateUpcomingIdx = currentQueue.withIndex().indexOfFirst { (idx, item) ->
+                idx > currentIdx && (
+                    item.id == track.id ||
+                        (trackKey.isNotEmpty() && normalizeTrackKey(item) == trackKey) ||
+                        titlesLooselyMatch(item.title, track.title)
+                    )
+            }
+            if (duplicateUpcomingIdx > currentIdx) {
+                removeFromQueue(duplicateUpcomingIdx)
+            }
+
             val controller = ensureController()
             val offlinePath = repository.resolveOfflinePath(track.id)
             val resolved = if (offlinePath != null) track.copy(localPath = offlinePath) else track
@@ -915,6 +1039,45 @@ class PlaybackController(
             state.copy(currentTrack = updatedCurrent, queue = updatedQueue)
         }
         scheduleSessionSave()
+    }
+
+    fun refreshTracksMetadata(updatedTracks: List<Track>) {
+        if (updatedTracks.isEmpty()) return
+        val byId = updatedTracks.associateBy { it.id }
+        var changed = false
+        _state.update { state ->
+            val updatedQueue = state.queue.map { item ->
+                val fresh = byId[item.id]
+                if (fresh != null && (fresh.artworkUrl != item.artworkUrl || fresh.album != item.album || fresh.youtubeVideoId != item.youtubeVideoId)) {
+                    changed = true
+                    item.copy(
+                        artworkUrl = fresh.artworkUrl ?: item.artworkUrl,
+                        album = fresh.album.ifBlank { item.album },
+                        youtubeVideoId = item.youtubeVideoId ?: fresh.youtubeVideoId
+                    )
+                } else {
+                    item
+                }
+            }
+            val current = state.currentTrack
+            val freshCurrent = current?.let { byId[it.id] }
+            val updatedCurrent = if (current != null && freshCurrent != null &&
+                (freshCurrent.artworkUrl != current.artworkUrl || freshCurrent.album != current.album || freshCurrent.youtubeVideoId != current.youtubeVideoId)
+            ) {
+                changed = true
+                current.copy(
+                    artworkUrl = freshCurrent.artworkUrl ?: current.artworkUrl,
+                    album = freshCurrent.album.ifBlank { current.album },
+                    youtubeVideoId = current.youtubeVideoId ?: freshCurrent.youtubeVideoId
+                )
+            } else {
+                current
+            }
+            if (!changed) state else state.copy(currentTrack = updatedCurrent, queue = updatedQueue)
+        }
+        if (changed) {
+            scheduleSessionSave()
+        }
     }
 
     fun clearError() {

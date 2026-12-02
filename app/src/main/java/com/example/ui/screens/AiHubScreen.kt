@@ -1,9 +1,17 @@
 package com.example.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -25,18 +34,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,24 +58,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.model.AlbumCollection
 import com.example.model.MoodReadingResult
 import com.example.model.Track
 import com.example.ui.components.AlbumCardHorizontal
+import com.example.ui.components.ArtworkImage
 import com.example.ui.components.TrackCardHorizontal
 import com.example.ui.components.TrackListItem
 import com.example.ui.viewmodel.MoodUiState
+import java.util.Locale
 
 private val quickMoodPrompts = listOf(
     "Auto-read my mood from recent songs",
-    "Rainy evening, 90s Bollywood nostalgia",
-    "Heartbreak Arijit Singh slow ballads",
-    "High energy Punjabi & Bollywood gym pump",
-    "Late night chill drive with Hindi indie"
+    "Late night chill drive & lo-fi synth",
+    "Deep focus instrumental & calm ambient",
+    "High energy gym & workout pump",
+    "Emotional heartbreak slow ballads",
+    "Feel-good upbeat pop & dance",
+    "Rainy 90s Hindi nostalgia"
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -81,24 +102,80 @@ fun AiHubScreen(
     onOpenTrackOptions: (Track) -> Unit,
     onAnalyzeCurrentSongDna: (Track) -> Unit,
     onOpenAlbum: (AlbumCollection) -> Unit = {},
+    isGeneratingVoiceQueue: Boolean = false,
+    onVoiceAiQueue: (String) -> Unit = {},
+    onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var moodPrompt by rememberSaveable { mutableStateOf("") }
+    val voiceQueueLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrBlank()) {
+                moodPrompt = spoken
+                onVoiceAiQueue(spoken)
+            }
+        }
+    }
 
-    LazyColumn(
+    fun launchVoiceQueuePrompt() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak mood, singer, or vibe…")
+        }
+        try {
+            voiceQueueLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            onShowMessage("Voice recognition is unavailable on this device")
+        }
+    }
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .testTag("ai_hub_screen"),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 180.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .drawWithCache {
+                val auraCenter = Offset(size.width * 0.22f, size.height * 0.10f)
+                val auraRadius = size.width * 0.65f
+                val auraBrush = Brush.radialGradient(
+                    colors = listOf(primaryColor.copy(alpha = 0.18f), Color.Transparent),
+                    center = auraCenter,
+                    radius = auraRadius
+                )
+                onDrawBehind {
+                    drawCircle(brush = auraBrush, radius = auraRadius, center = auraCenter)
+                }
+            }
     ) {
+        val isWide = maxWidth >= 600.dp
+        val hPad = if (isWide) 24.dp else 16.dp
+        val bottomPad = if (isWide) 48.dp else 180.dp
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 960.dp)
+                .align(Alignment.Center)
+                .statusBarsPadding()
+                .testTag("ai_hub_screen"),
+            contentPadding = PaddingValues(start = hPad, end = hPad, top = 14.dp, bottom = bottomPad),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    modifier = Modifier.size(44.dp)
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, primaryColor.copy(alpha = 0.45f)),
+                    modifier = Modifier.size(46.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -126,8 +203,16 @@ fun AiHubScreen(
         // TinyFish AI Mood Reader Input Card
         item {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp,
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        listOf(primaryColor.copy(alpha = 0.48f), tertiaryColor.copy(alpha = 0.36f))
+                    )
+                ),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -146,7 +231,31 @@ fun AiHubScreen(
                     OutlinedTextField(
                         value = moodPrompt,
                         onValueChange = { moodPrompt = it },
-                        placeholder = { Text("e.g., Missing old 90s Bollywood on a rainy night…") },
+                        placeholder = { Text("e.g., Late night chill drive, Arijit sad songs, workout bass…") },
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (moodPrompt.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { moodPrompt = "" },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(Icons.Filled.Close, contentDescription = "Clear mood prompt")
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { launchVoiceQueuePrompt() },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("ai_hub_voice_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Mic,
+                                        contentDescription = "Speak prompt for AI queue",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        },
                         maxLines = 2,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -164,7 +273,7 @@ fun AiHubScreen(
                             AssistChip(
                                 onClick = {
                                     moodPrompt = prompt
-                                    onReadMood(prompt)
+                                    onVoiceAiQueue(prompt)
                                 },
                                 label = { Text(prompt) }
                             )
@@ -173,18 +282,62 @@ fun AiHubScreen(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Button(
-                        onClick = { onReadMood(moodPrompt) },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("read_mood_btn")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (moodPrompt.isBlank()) "Read My Mood with AI" else "Curate Mood Mix"
-                        )
+                        Button(
+                            onClick = {
+                                if (moodPrompt.isBlank()) {
+                                    launchVoiceQueuePrompt()
+                                } else {
+                                    onVoiceAiQueue(moodPrompt)
+                                }
+                            },
+                            enabled = !isGeneratingVoiceQueue,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("ai_hub_voice_play_btn")
+                        ) {
+                            if (isGeneratingVoiceQueue) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(16.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = when {
+                                    isGeneratingVoiceQueue -> "Building…"
+                                    moodPrompt.isBlank() -> "Speak & Auto-Play"
+                                    else -> "AI Queue & Play"
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { onReadMood(moodPrompt) },
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("read_mood_btn")
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (moodPrompt.isBlank()) "Read History" else "Preview Mix",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -194,33 +347,78 @@ fun AiHubScreen(
         if (currentTrack != null) {
             item {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable { onAnalyzeCurrentSongDna(currentTrack) }
+                        .testTag("ai_hub_song_dna_card")
                 ) {
                     Row(
-                        modifier = Modifier.padding(16.dp),
+                        modifier = Modifier
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.08f)
+                                    )
+                                )
+                            )
+                            .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.GraphicEq,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.secondary
+                        ArtworkImage(
+                            artworkUrl = currentTrack.artworkUrl,
+                            contentDescription = currentTrack.title,
+                            modifier = Modifier.size(52.dp),
+                            cornerRadius = 12.dp,
+                            maxSizePx = 192
                         )
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Analyze Song DNA",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                                text = "TINYFISH AI · SONG DNA",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
                             )
                             Text(
-                                text = "Tap to decode \"${currentTrack.title}\" with TinyFish AI",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = currentTrack.title,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                text = "Decode sonic spectrum & similar hits",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.GraphicEq,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "Decode",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            }
                         }
                     }
                 }
@@ -392,5 +590,6 @@ fun AiHubScreen(
                 }
             }
         }
+    }
     }
 }

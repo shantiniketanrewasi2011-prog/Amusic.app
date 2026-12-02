@@ -90,4 +90,16 @@ interface MusicDao {
 
     @Query("DELETE FROM listening_history")
     suspend fun clearHistory()
+
+    @Query("UPDATE favorite_tracks SET artworkUrl = :artworkUrl, album = CASE WHEN :album != '' THEN :album ELSE album END WHERE id = :trackId")
+    suspend fun updateFavoriteArtwork(trackId: String, artworkUrl: String, album: String = "")
+
+    @Query("UPDATE playlist_tracks SET artworkUrl = :artworkUrl, album = CASE WHEN :album != '' THEN :album ELSE album END WHERE trackId = :trackId")
+    suspend fun updatePlaylistTrackArtwork(trackId: String, artworkUrl: String, album: String = "")
+
+    @Query("UPDATE listening_history SET artworkUrl = :artworkUrl, album = CASE WHEN :album != '' THEN :album ELSE album END WHERE trackId = :trackId")
+    suspend fun updateHistoryArtwork(trackId: String, artworkUrl: String, album: String = "")
+
+    @Query("UPDATE downloaded_tracks SET artworkUrl = :artworkUrl, album = CASE WHEN :album != '' THEN :album ELSE album END WHERE id = :trackId")
+    suspend fun updateDownloadArtwork(trackId: String, artworkUrl: String, album: String = "")
 }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -83,6 +84,17 @@ import kotlin.math.absoluteValue
 
 private val NeonPurple = Color(0xFFD946EF)
 private val NeonCyan = Color(0xFF22D3EE)
+private val ActiveFlashBorderBrush = Brush.linearGradient(listOf(NeonPurple, NeonCyan))
+private val InactiveFlashBorderBrush = Brush.linearGradient(
+    listOf(Color.White.copy(alpha = 0.24f), NeonCyan.copy(alpha = 0.24f))
+)
+private val FlashCardScrimBrush = Brush.verticalGradient(
+    listOf(
+        Color(0x5205040A),
+        Color(0x1805040A),
+        Color(0xEC080612)
+    )
+)
 
 /**
  * Lightweight, zero-lag auto-moving music card carousel for both portrait and landscape screens.
@@ -105,8 +117,8 @@ fun AutoMovingMusicFlashDeck(
     if (tracks.isEmpty()) return
     val pagerState = rememberPagerState(pageCount = { tracks.size })
 
-    LaunchedEffect(tracks.size, pagerState.isScrollInProgress) {
-        if (tracks.size > 1 && !pagerState.isScrollInProgress) {
+    LaunchedEffect(tracks.size) {
+        if (tracks.size > 1) {
             while (true) {
                 delay(4600L)
                 if (!pagerState.isScrollInProgress && tracks.isNotEmpty()) {
@@ -166,10 +178,7 @@ fun AutoMovingMusicFlashDeck(
                         .clip(RoundedCornerShape(24.dp))
                         .border(
                             width = if (active) 1.5.dp else 1.dp,
-                            brush = Brush.linearGradient(
-                                if (active) listOf(NeonPurple, NeonCyan)
-                                else listOf(Color.White.copy(alpha = 0.24f), NeonCyan.copy(alpha = 0.24f))
-                            ),
+                            brush = if (active) ActiveFlashBorderBrush else InactiveFlashBorderBrush,
                             shape = RoundedCornerShape(24.dp)
                         )
                         .combinedClickable(
@@ -189,15 +198,7 @@ fun AutoMovingMusicFlashDeck(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(
-                                        Color(0x5205040A),
-                                        Color(0x1805040A),
-                                        Color(0xEC080612)
-                                    )
-                                )
-                            )
+                            .background(FlashCardScrimBrush)
                     )
 
                     Row(
@@ -357,32 +358,10 @@ fun AutoMovingMusicFlashDeck(
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    repeat(tracks.size) { index ->
-                        val selected = pagerState.currentPage == index
-                        Box(
-                            modifier = Modifier
-                                .height(6.dp)
-                                .width(if (selected) 20.dp else 6.dp)
-                                .clip(CircleShape)
-                                .background(
-                                    if (selected) {
-                                        Brush.horizontalGradient(listOf(NeonPurple, NeonCyan))
-                                    } else {
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                MaterialTheme.colorScheme.outlineVariant,
-                                                MaterialTheme.colorScheme.outlineVariant
-                                            )
-                                        )
-                                    }
-                                )
-                        )
-                    }
-                }
+                FlashDeckPageDots(
+                    count = tracks.size,
+                    pagerState = pagerState
+                )
                 if (onOpenCustomizeCards != null) {
                     Spacer(modifier = Modifier.width(12.dp))
                     Surface(
@@ -413,6 +392,36 @@ fun AutoMovingMusicFlashDeck(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun FlashDeckPageDots(
+    count: Int,
+    pagerState: PagerState
+) {
+    val outlineColor = MaterialTheme.colorScheme.outlineVariant
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val currentPage = pagerState.currentPage
+        repeat(count) { index ->
+            val selected = currentPage == index
+            Box(
+                modifier = Modifier
+                    .height(6.dp)
+                    .width(if (selected) 20.dp else 6.dp)
+                    .clip(CircleShape)
+                    .then(
+                        if (selected) {
+                            Modifier.background(ActiveFlashBorderBrush)
+                        } else {
+                            Modifier.background(outlineColor)
+                        }
+                    )
+            )
         }
     }
 }

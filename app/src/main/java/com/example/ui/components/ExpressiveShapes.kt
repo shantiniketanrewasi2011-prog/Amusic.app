@@ -1,10 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
@@ -19,8 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.State
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -154,20 +152,19 @@ private fun SpinningScallopedBackdrop(
     durationMs: Int,
     modifier: Modifier = Modifier
 ) {
-    val staticZeroState: State<Float> = remember { mutableFloatStateOf(0f) }
-    val angleState: State<Float> = if (isPlaying) {
-        val transition = rememberInfiniteTransition(label = "scalloped_spin")
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = durationMs, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "scalloped_angle"
-        )
-    } else {
-        staticZeroState
+    val angle = remember { Animatable(0f) }
+    LaunchedEffect(isPlaying, durationMs) {
+        if (isPlaying) {
+            val start = angle.value % 360f
+            angle.snapTo(start)
+            angle.animateTo(
+                targetValue = start + 360f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = durationMs, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart
+                )
+            )
+        }
     }
 
     val cachedSizePath = remember(lobes) {
@@ -180,7 +177,7 @@ private fun SpinningScallopedBackdrop(
 
     Canvas(
         modifier = modifier.graphicsLayer {
-            rotationZ = angleState.value
+            rotationZ = angle.value
         }
     ) {
         if (cachedSizePath.width != size.width || cachedSizePath.height != size.height) {

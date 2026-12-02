@@ -9,6 +9,8 @@ import com.example.data.local.AmusicSettings
 import com.example.data.local.PreferencesRepository
 import com.example.data.remote.JioSaavnHelper
 import com.example.data.remote.NetworkModule
+import com.example.data.remote.SpotifyPkceChallenge
+import com.example.data.remote.SpotifySyncHelper
 import com.example.data.repository.MusicRepository
 import com.example.model.AccentPalette
 import com.example.model.ActiveUpdateBanner
@@ -31,13 +33,24 @@ import com.example.model.RepeatModeOption
 import com.example.model.SavedPlaybackSession
 import com.example.model.SleepTimerOption
 import com.example.model.SongDnaResult
+import com.example.model.SpotifySyncProfile
 import com.example.model.Track
 import com.example.model.WrappedStats
+import com.example.model.deduplicateTracksBySongKey
+import com.example.model.isAuthoritativeMusicArtworkUrl
+import com.example.model.isGenericCompilationArtwork
+import com.example.model.isJunkCompilationAlbum
+import com.example.model.normalizeSongKey
+import com.example.model.normalizeTrackKey
+import com.example.model.sortTracksNewestFirst
 import com.example.player.PlaybackController
 import com.example.player.PlayerUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,6 +60,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -98,16 +113,18 @@ class AmusicViewModel(
     val moodChips = listOf(
         "All",
         "Podcasts",
+        "Haryanvi",
+        "Bhojpuri",
+        "Punjabi",
+        "Bollywood",
         "Romance",
-        "Feel good",
-        "Party",
-        "Relax",
-        "Energize",
-        "Commute",
-        "Workout",
-        "Sad",
-        "Focus",
-        "Sleep"
+        "Party Dhamaka",
+        "90s Nostalgia",
+        "Desi Hip Hop",
+        "Bhakti & Sufi",
+        "Gym Pump",
+        "Sad & Soulful",
+        "Indie Acoustic"
     )
 
     val settings: StateFlow<AmusicSettings> = preferences.settingsFlow
@@ -123,7 +140,7 @@ class AmusicViewModel(
     val audioDiagnostics: StateFlow<AudioFormatDiagnostics> = playbackController.audioDiagnostics
 
     val adminUpdateConfig: StateFlow<AppUpdateConfig> = preferences.updateConfigFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppUpdateConfig())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AppUpdateConfig())
 
     private val _remoteUpdateBanner = MutableStateFlow<ActiveUpdateBanner?>(null)
     private val _updateDismissed = MutableStateFlow(false)
@@ -156,13 +173,13 @@ class AmusicViewModel(
         } else {
             null
         }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     val favoriteIds: StateFlow<Set<String>> = repository.favoriteIdsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val downloadedIds: StateFlow<Set<String>> = repository.downloadedIdsFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptySet())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptySet())
 
     val customFlashCardTracks: StateFlow<List<Track>> = combine(
         preferences.customFlashCardTracksFlow,
@@ -170,7 +187,9 @@ class AmusicViewModel(
         downloadedIds
     ) { tracks, favs, dls ->
         tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val selectedSingers: StateFlow<List<String>> = preferences.selectedSingersFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, listOf("Kaka", "Zain Zohaib", "Arijit Singh", "Karan Aujla", "Lakisha Rani"))
@@ -186,7 +205,9 @@ class AmusicViewModel(
                 tracks = shelf.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _rawPersonalizedSongs = MutableStateFlow<List<Track>>(emptyList())
     val personalizedSongs: StateFlow<List<Track>> = combine(
@@ -195,7 +216,9 @@ class AmusicViewModel(
         downloadedIds
     ) { tracks, favs, dls ->
         tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _rawPersonalizedAlbums = MutableStateFlow<List<AlbumCollection>>(emptyList())
     val personalizedAlbums: StateFlow<List<AlbumCollection>> = combine(
@@ -208,12 +231,26 @@ class AmusicViewModel(
                 tracks = album.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    private val _personalizedSubtitle = MutableStateFlow("TinyFish AI · Tailored mixes & albums as you listen")
+    private val _isSyncingAlbums = MutableStateFlow(false)
+    val isSyncingAlbums: StateFlow<Boolean> = _isSyncingAlbums.asStateFlow()
+
+    val spotifyProfile: StateFlow<SpotifySyncProfile> = preferences.spotifyProfileFlow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SpotifySyncProfile())
+
+    private val _isSyncingSpotify = MutableStateFlow(false)
+    val isSyncingSpotify: StateFlow<Boolean> = _isSyncingSpotify.asStateFlow()
+
+    private var pendingSpotifyPkce: SpotifyPkceChallenge? = null
+    private var pendingSpotifyClientId: String = ""
+
+    private val _personalizedSubtitle = MutableStateFlow("FreeModel AI · Personalized mixes & albums as you listen")
     val personalizedSubtitle: StateFlow<String> = _personalizedSubtitle.asStateFlow()
 
-    private val _autoTasteBadge = MutableStateFlow("TinyFish AI Mix")
+    private val _autoTasteBadge = MutableStateFlow("Your AI Mix")
     val autoTasteBadge: StateFlow<String> = _autoTasteBadge.asStateFlow()
 
     val favorites: StateFlow<List<Track>> = repository.favoritesFlow
@@ -238,7 +275,9 @@ class AmusicViewModel(
                 tracks = album.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val libraryAlbums: StateFlow<List<AlbumCollection>> = combine(
         savedAlbums,
@@ -267,7 +306,9 @@ class AmusicViewModel(
                     artist = lead.artist.split(",").firstOrNull()?.trim().orEmpty().ifBlank { "Various Artists" },
                     artworkUrl = tracks.firstOrNull { !it.artworkUrl.isNullOrBlank() }?.artworkUrl,
                     subtitle = if (tracks.size > 1) "${tracks.size} songs · Album" else "Single · Album",
-                    tracks = tracks
+                    tracks = tracks,
+                    browseId = null,
+                    sourceLabel = "Arythm Library"
                 )
             }
 
@@ -279,10 +320,12 @@ class AmusicViewModel(
             )
         }
 
-        (saved + userTrackGroups + enrichedPersonalized)
+        (saved + enrichedPersonalized + userTrackGroups)
             .distinctBy { it.title.trim().lowercase() }
             .take(36)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val playlists: StateFlow<List<Playlist>> = repository.playlistsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -305,7 +348,9 @@ class AmusicViewModel(
             )
             else -> feed
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FeedUiState.Loading)
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FeedUiState.Loading)
 
     private val _rawNewReleases = MutableStateFlow<List<Track>>(emptyList())
     val newReleases: StateFlow<List<Track>> = combine(
@@ -314,7 +359,9 @@ class AmusicViewModel(
         downloadedIds
     ) { tracks, favs, dls ->
         tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _rawTrendingSongs = MutableStateFlow<List<Track>>(emptyList())
     val trendingSongs: StateFlow<List<Track>> = combine(
@@ -323,7 +370,9 @@ class AmusicViewModel(
         downloadedIds
     ) { tracks, favs, dls ->
         tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     private val _curatedPlaylists = MutableStateFlow<List<CuratedBollywoodPlaylist>>(
         repository.getCuratedBollywoodSeeds()
@@ -338,7 +387,9 @@ class AmusicViewModel(
                 tracks = pl.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.getCuratedBollywoodSeeds())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), repository.getCuratedBollywoodSeeds())
 
     private val _searchQuery = MutableStateFlow("")
     val searchQuery: StateFlow<String> = _searchQuery.asStateFlow()
@@ -355,7 +406,9 @@ class AmusicViewModel(
             )
             else -> feed
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FeedUiState.Success(emptyList()))
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FeedUiState.Success(emptyList()))
 
     private val _rawSearchAlbums = MutableStateFlow<List<AlbumCollection>>(emptyList())
     val searchAlbums: StateFlow<List<AlbumCollection>> = combine(
@@ -368,7 +421,25 @@ class AmusicViewModel(
                 tracks = alb.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
             )
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val _rawSelectedAlbum = MutableStateFlow<AlbumCollection?>(null)
+    private val _isLoadingAlbumTracks = MutableStateFlow(false)
+    val isLoadingAlbumTracks: StateFlow<Boolean> = _isLoadingAlbumTracks.asStateFlow()
+
+    val activeAlbumDetail: StateFlow<AlbumCollection?> = combine(
+        _rawSelectedAlbum,
+        favoriteIds,
+        downloadedIds
+    ) { album, favs, dls ->
+        album?.copy(
+            tracks = album.tracks.map { it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls) }
+        )
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _lyricsState = MutableStateFlow(LyricsUiState())
     val lyricsState: StateFlow<LyricsUiState> = _lyricsState.asStateFlow()
@@ -376,8 +447,23 @@ class AmusicViewModel(
     private val _moodUiState = MutableStateFlow<MoodUiState>(MoodUiState.Idle)
     val moodUiState: StateFlow<MoodUiState> = _moodUiState.asStateFlow()
 
-    private val _songDnaState = MutableStateFlow<SongDnaUiState>(SongDnaUiState.Idle)
-    val songDnaState: StateFlow<SongDnaUiState> = _songDnaState.asStateFlow()
+    private val _rawSongDnaState = MutableStateFlow<SongDnaUiState>(SongDnaUiState.Idle)
+    val songDnaState: StateFlow<SongDnaUiState> = combine(
+        _rawSongDnaState,
+        favoriteIds,
+        downloadedIds
+    ) { state, favs, dls ->
+        when (state) {
+            is SongDnaUiState.Success -> state.copy(
+                similarTracks = state.similarTracks.map {
+                    it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls)
+                }
+            )
+            else -> state
+        }
+    }.flowOn(Dispatchers.Default)
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), SongDnaUiState.Idle)
 
     private val _translationState = MutableStateFlow<LyricsTranslationUiState>(LyricsTranslationUiState.Idle)
     val translationState: StateFlow<LyricsTranslationUiState> = _translationState.asStateFlow()
@@ -388,14 +474,23 @@ class AmusicViewModel(
     private val _downloadingTrackIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingTrackIds: StateFlow<Set<String>> = _downloadingTrackIds.asStateFlow()
 
+    private val _isGeneratingVoiceQueue = MutableStateFlow(false)
+    val isGeneratingVoiceQueue: StateFlow<Boolean> = _isGeneratingVoiceQueue.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
     private val _homeRefreshNonce = MutableStateFlow(0)
 
     private var searchJob: Job? = null
+    private var moodFeedJob: Job? = null
     private var translationJob: Job? = null
     private var flowSparkJob: Job? = null
+    private var albumLoadJob: Job? = null
+    private var searchAutoQueueJob: Job? = null
+    private var voiceQueueJob: Job? = null
+    private var trackArtworkVerifyJob: Job? = null
+    private var songDnaJob: Job? = null
     private var lastLyricsTrackId: String? = null
     private var lastFlowSparkedTrackId: String? = null
 
@@ -407,6 +502,98 @@ class AmusicViewModel(
             viewModelScope.launch {
                 preferences.setRepeatMode(mode)
             }
+        }
+
+        playbackController.aiAutoQueueProvider = { seedTrack, currentQueue, vibeLabel ->
+            val recent = recentHistory.value
+            val excludedIds = (currentQueue.map { it.id } + recent.take(25).map { it.id } + seedTrack.id).toSet()
+            val excludedKeys = (currentQueue + recent.take(25) + seedTrack)
+                .map { normalizeTrackKey(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val excludedTitles = (currentQueue.map { it.title } + recent.take(25).map { it.title } + seedTrack.title).distinct()
+
+            val queries = if (vibeLabel.isNotBlank() && !vibeLabel.equals("Auto Match", ignoreCase = true)) {
+                aiService.generateFlowQueries(
+                    seedTrack = seedTrack,
+                    vibeTag = vibeLabel,
+                    recentTracks = recent,
+                    excludeTitles = excludedTitles
+                )
+            } else {
+                aiService.generateRadioQueries(
+                    seedTrack = seedTrack,
+                    recentTracks = recent,
+                    excludeTitles = excludedTitles,
+                    vibeTag = vibeLabel
+                )
+            }
+
+            val (aiTracks, relatedTracks) = coroutineScope {
+                val aiDeferred = async {
+                    if (queries.isNotEmpty()) {
+                        runCatching {
+                            repository.fetchTracksForQueries(
+                                queries = queries.take(25),
+                                excludeIds = excludedIds,
+                                excludeKeys = excludedKeys,
+                                excludeTitles = excludedTitles
+                            )
+                        }.getOrDefault(emptyList())
+                    } else {
+                        emptyList()
+                    }
+                }
+                val relatedDeferred = async {
+                    runCatching {
+                        repository.fetchRelatedTracks(
+                            seedTrack = seedTrack,
+                            excludeIds = excludedIds,
+                            limit = 24,
+                            extraQueries = queries.take(5),
+                            excludeTitles = excludedTitles
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                aiDeferred.await() to relatedDeferred.await()
+            }
+
+            val combined = deduplicateTracksBySongKey(
+                tracks = aiTracks + relatedTracks,
+                extraExcludedIds = excludedIds,
+                extraExcludedKeys = excludedKeys,
+                extraExcludedTitles = excludedTitles
+            )
+
+            val finalQueue = if (combined.size >= 20) {
+                combined.take(25)
+            } else {
+                val backfill = trendingSongs.value.ifEmpty {
+                    runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
+                }
+                deduplicateTracksBySongKey(
+                    tracks = combined + backfill,
+                    extraExcludedIds = excludedIds,
+                    extraExcludedKeys = excludedKeys,
+                    extraExcludedTitles = excludedTitles
+                ).take(25)
+            }
+
+            if (finalQueue.isNotEmpty()) {
+                viewModelScope.launch {
+                    val synced = runCatching {
+                        repository.syncTracksArtworkWithYouTube(finalQueue, maxItems = 25)
+                    }.getOrNull() ?: return@launch
+                    if (synced != finalQueue) {
+                        playbackController.refreshTracksMetadata(synced)
+                    }
+                }
+            }
+
+            val nextVibe = vibeLabel.takeIf { it.isNotBlank() && !it.equals("Auto Match", ignoreCase = true) }
+                ?: _autoTasteBadge.value.takeIf { it.isNotBlank() }
+                ?: "AI Auto-Queue"
+            nextVibe to finalQueue
         }
 
         viewModelScope.launch {
@@ -446,8 +633,15 @@ class AmusicViewModel(
                 .map { it.currentTrack }
                 .distinctUntilChanged { a, b -> a?.id == b?.id }
 
-            combine(currentTrackFlow, recentHistory, favorites, _homeRefreshNonce) { currentTrack, history, favs, nonce ->
-                listOf(currentTrack, history, favs, nonce)
+            combine(currentTrackFlow, recentHistory, favorites, _homeRefreshNonce, spotifyProfile) { values ->
+                @Suppress("UNCHECKED_CAST")
+                listOf(
+                    values[0],
+                    values[1],
+                    values[2],
+                    values[3],
+                    values[4]
+                )
             }
                 .distinctUntilChanged { old, new ->
                     val oldTrack = old[0] as Track?
@@ -460,7 +654,14 @@ class AmusicViewModel(
                     val oldFav = (old[2] as List<Track>).take(4).map { it.id }
                     @Suppress("UNCHECKED_CAST")
                     val newFav = (new[2] as List<Track>).take(4).map { it.id }
-                    oldTrack?.id == newTrack?.id && oldHist == newHist && oldFav == newFav && old[3] == new[3]
+                    val oldSpot = old[4] as SpotifySyncProfile
+                    val newSpot = new[4] as SpotifySyncProfile
+                    oldTrack?.id == newTrack?.id &&
+                        oldHist == newHist &&
+                        oldFav == newFav &&
+                        old[3] == new[3] &&
+                        oldSpot.syncedAtMs == newSpot.syncedAtMs &&
+                        oldSpot.isConnected == newSpot.isConnected
                 }
                 .collectLatest { values ->
                     val currentTrack = values[0] as Track?
@@ -469,7 +670,8 @@ class AmusicViewModel(
                     @Suppress("UNCHECKED_CAST")
                     val favs = values[2] as List<Track>
                     val nonce = values[3] as Int
-                    delay(550L)
+                    val spotify = values[4] as SpotifySyncProfile
+                    delay(450L)
                     val excludeIds = buildSet {
                         currentTrack?.id?.let { add(it) }
                         history.take(10).forEach { add(it.id) }
@@ -481,7 +683,9 @@ class AmusicViewModel(
                             recentHistory = history,
                             favorites = favs,
                             hourOfDay = hour,
-                            refreshSalt = nonce
+                            refreshSalt = nonce,
+                            spotifyArtists = if (spotify.isConnected) spotify.topArtists else emptyList(),
+                            spotifyTracks = if (spotify.isConnected) spotify.topTracks else emptyList()
                         )
                     }.getOrNull()
 
@@ -497,9 +701,74 @@ class AmusicViewModel(
                         }.onSuccess { (songs, albums) ->
                             if (songs.isNotEmpty()) {
                                 _rawPersonalizedSongs.value = songs
+                                viewModelScope.launch {
+                                    val synced = runCatching {
+                                        repository.syncTracksArtworkWithYouTube(songs, maxItems = 20)
+                                    }.getOrNull() ?: return@launch
+                                    if (synced != songs && _rawPersonalizedSongs.value == songs) {
+                                        _rawPersonalizedSongs.value = synced
+                                        playbackController.refreshTracksMetadata(synced)
+                                    }
+                                }
                             }
                             if (albums.isNotEmpty()) {
                                 _rawPersonalizedAlbums.value = albums
+                                    .distinctBy { it.title.trim().lowercase() }
+                                    .take(18)
+                            }
+                        }
+                    }
+                    // Automatic background Studio Album sync triggered by listener taste changes
+                    if (!_isSyncingAlbums.value) {
+                        syncHomeAlbums(forceRefresh = false, notifyUser = false)
+                    }
+                }
+        }
+
+        viewModelScope.launch {
+            var isFirstEmission = true
+            combine(selectedSingers, recentHistory, favorites, spotifyProfile) { singers, history, favs, spotify ->
+                val historyArtists = (history + favs)
+                    .mapNotNull { t ->
+                        t.artist.split(",").firstOrNull()?.trim()?.takeIf {
+                            it.isNotBlank() &&
+                                !it.equals("Bollywood Artist", ignoreCase = true) &&
+                                !it.equals("Unknown", ignoreCase = true) &&
+                                !it.equals("Unknown Artist", ignoreCase = true) &&
+                                !it.equals("Various Artists", ignoreCase = true) &&
+                                !it.equals("Local Artist", ignoreCase = true)
+                        }
+                    }
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .map { it.key }
+                val spotifySeeds = if (spotify.isConnected) spotify.topArtists else emptyList()
+                (historyArtists + spotifySeeds + singers)
+                    .distinctBy { it.lowercase() }
+                    .take(6)
+            }
+                .distinctUntilChanged()
+                .collectLatest { dynamicSingers ->
+                    if (isFirstEmission) {
+                        isFirstEmission = false
+                        delay(650L)
+                    } else {
+                        delay(350L)
+                    }
+                    runCatching {
+                        val shelves = repository.fetchSimilarShelves(dynamicSingers)
+                        _rawSimilarShelves.value = shelves
+                        viewModelScope.launch {
+                            val syncedShelves = shelves.map { shelf ->
+                                val syncedTracks = runCatching {
+                                    repository.syncTracksArtworkWithYouTube(shelf.tracks, maxItems = 10)
+                                }.getOrDefault(shelf.tracks)
+                                shelf.copy(tracks = syncedTracks)
+                            }
+                            if (syncedShelves != shelves && _rawSimilarShelves.value == shelves) {
+                                _rawSimilarShelves.value = syncedShelves
                             }
                         }
                     }
@@ -507,10 +776,40 @@ class AmusicViewModel(
         }
 
         viewModelScope.launch {
-            selectedSingers.collect { singers ->
-                runCatching {
-                    val shelves = repository.fetchSimilarShelves(singers)
-                    _rawSimilarShelves.value = shelves
+            delay(2_200L)
+            runCatching { repository.repairPersistedBadArtwork() }
+            runCatching {
+                val activeQueue = playerState.value.queue
+                if (activeQueue.isNotEmpty()) {
+                    val dupArt = repository.findDuplicateArtworkUrls(activeQueue)
+                    val suspicious = activeQueue.filter {
+                        repository.trackNeedsArtworkVerification(it, dupArt) || !isAuthoritativeMusicArtworkUrl(it.artworkUrl)
+                    }
+                    if (suspicious.isNotEmpty()) {
+                        val repaired = repository.syncTracksArtworkWithYouTube(
+                            tracks = suspicious,
+                            extraDuplicateArtUrls = dupArt,
+                            maxItems = 24
+                        )
+                        playbackController.refreshTracksMetadata(repaired)
+                        repaired.forEach { repository.persistSyncedTrackArtwork(it) }
+                    }
+                }
+            }
+            runCatching {
+                val savedCards = preferences.customFlashCardTracksFlow.firstOrNull().orEmpty()
+                val dupCardArt = repository.findDuplicateArtworkUrls(savedCards)
+                val hasBadCard = savedCards.any { card ->
+                    repository.trackNeedsArtworkVerification(card, dupCardArt)
+                }
+                if (hasBadCard) {
+                    val repairedCards = repository.enrichGenericArtworks(
+                        tracks = savedCards,
+                        extraDuplicateArtUrls = dupCardArt
+                    )
+                    if (repairedCards != savedCards) {
+                        preferences.saveCustomFlashCardTracks(repairedCards)
+                    }
                 }
             }
         }
@@ -629,6 +928,234 @@ class AmusicViewModel(
         }
     }
 
+    private fun syncHomeAlbums(forceRefresh: Boolean = false, notifyUser: Boolean = false) {
+        if (_isSyncingAlbums.value && !forceRefresh) return
+        viewModelScope.launch {
+            _isSyncingAlbums.value = true
+            try {
+                val activeTrack = playerState.value.currentTrack
+                val spotify = spotifyProfile.value
+                val trackSeeds = listOfNotNull(activeTrack) + recentHistory.value + favorites.value
+                val historyArtists = (trackSeeds
+                    .mapNotNull { t ->
+                        t.artist.split(",").firstOrNull()?.trim()?.takeIf {
+                            it.isNotBlank() &&
+                                !it.equals("Unknown", true) &&
+                                !it.equals("Bollywood Artist", true) &&
+                                !it.equals("Various Artists", true)
+                        }
+                    } + if (spotify.isConnected) spotify.topArtists else emptyList())
+                    .groupingBy { it }
+                    .eachCount()
+                    .entries
+                    .sortedByDescending { it.value }
+                    .map { it.key }
+                    .distinctBy { it.lowercase() }
+                    .take(5)
+
+                val albumSeeds = (trackSeeds
+                    .mapNotNull { t ->
+                        t.album.trim().takeIf {
+                            it.isNotBlank() && !it.equals("Bollywood", true) && !isJunkCompilationAlbum(it, t.artist)
+                        }
+                    } + if (spotify.isConnected) spotify.topTracks.take(3) else emptyList())
+                    .distinct()
+                    .take(5)
+
+                val syncedAlbums = runCatching {
+                    repository.syncYouTubeMusicAlbums(
+                        seedQueries = albumSeeds,
+                        artistSeeds = historyArtists,
+                        limit = 16,
+                        forceRefresh = forceRefresh
+                    )
+                }.getOrDefault(emptyList())
+
+                if (syncedAlbums.isNotEmpty()) {
+                    _rawPersonalizedAlbums.value = if (albumSeeds.isNotEmpty() || historyArtists.isNotEmpty()) {
+                        syncedAlbums
+                            .distinctBy { it.title.trim().lowercase() }
+                            .take(18)
+                    } else {
+                        (syncedAlbums + _rawPersonalizedAlbums.value)
+                            .distinctBy { it.title.trim().lowercase() }
+                            .take(18)
+                    }
+                    if (notifyUser) {
+                        showMessage("Synced ${syncedAlbums.size} studio albums for your taste")
+                    }
+                } else if (notifyUser) {
+                    showMessage("Albums are up to date")
+                }
+            } finally {
+                _isSyncingAlbums.value = false
+            }
+        }
+    }
+
+    fun buildSpotifyAuthUrl(customClientId: String? = null): String? {
+        val cleanClientId = customClientId?.trim()?.takeIf { it.isNotBlank() }
+            ?: spotifyProfile.value.customClientId.trim().takeIf { it.isNotBlank() }
+            ?: SpotifySyncHelper.configuredBuildClientId()
+        if (cleanClientId.isBlank()) {
+            return null
+        }
+        val pkce = SpotifySyncHelper.generatePkceChallenge()
+        pendingSpotifyPkce = pkce
+        pendingSpotifyClientId = cleanClientId
+        return SpotifySyncHelper.buildAuthorizeUrl(
+            clientId = cleanClientId,
+            codeChallenge = pkce.codeChallenge,
+            state = pkce.state
+        )
+    }
+
+    fun handleSpotifyAuthCallback(uri: Uri) {
+        if (!uri.scheme.equals("arythm", ignoreCase = true) ||
+            !uri.host.equals("spotify-callback", ignoreCase = true)
+        ) {
+            return
+        }
+        val error = uri.getQueryParameter("error")
+        if (!error.isNullOrBlank()) {
+            showMessage("Spotify sign-in cancelled ($error)")
+            return
+        }
+        val code = uri.getQueryParameter("code")?.trim().orEmpty()
+        val returnedState = uri.getQueryParameter("state")?.trim().orEmpty()
+        val pkce = pendingSpotifyPkce
+        val clientId = pendingSpotifyClientId
+        if (code.isBlank() || pkce == null || clientId.isBlank()) {
+            showMessage("Spotify sign-in session expired. Please tap Sign in with Spotify again.")
+            return
+        }
+        if (returnedState.isNotBlank() && returnedState != pkce.state) {
+            showMessage("Spotify authorization state mismatch. Please retry.")
+            return
+        }
+        pendingSpotifyPkce = null
+        viewModelScope.launch {
+            _isSyncingSpotify.value = true
+            try {
+                val tokens = SpotifySyncHelper.exchangeCodeForTokens(
+                    clientId = clientId,
+                    code = code,
+                    codeVerifier = pkce.codeVerifier
+                ).getOrElse { err ->
+                    showMessage(err.localizedMessage ?: "Spotify token exchange failed")
+                    return@launch
+                }
+                val profile = SpotifySyncHelper.fetchUserSpotifyTaste(
+                    accessToken = tokens.accessToken,
+                    refreshToken = tokens.refreshToken,
+                    expiresAtMs = System.currentTimeMillis() + tokens.expiresInSec * 1000L,
+                    customClientId = clientId
+                ).getOrElse { err ->
+                    showMessage(err.localizedMessage ?: "Unable to fetch Spotify listening taste")
+                    return@launch
+                }
+                preferences.saveSpotifyProfile(profile)
+                syncHomeAlbums(forceRefresh = true, notifyUser = false)
+                showMessage("Connected Spotify (${profile.displayName}) · Synced ${profile.topArtists.size} artists!")
+            } finally {
+                _isSyncingSpotify.value = false
+            }
+        }
+    }
+
+    fun syncSpotifyPublicUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isBlank()) {
+            showMessage("Paste a Spotify playlist, album, artist, or profile link")
+            return
+        }
+        viewModelScope.launch {
+            _isSyncingSpotify.value = true
+            try {
+                val result = SpotifySyncHelper.syncFromPublicSpotifyUrl(clean)
+                result.fold(
+                    onSuccess = { profile ->
+                        preferences.saveSpotifyProfile(profile)
+                        syncHomeAlbums(forceRefresh = true, notifyUser = false)
+                        showMessage("Synced Spotify: ${profile.displayName} (${profile.topArtists.size} artists)")
+                    },
+                    onFailure = { err ->
+                        showMessage(err.localizedMessage ?: "Could not sync Spotify link")
+                    }
+                )
+            } finally {
+                _isSyncingSpotify.value = false
+            }
+        }
+    }
+
+    fun refreshSpotifySync() {
+        val current = spotifyProfile.value
+        if (!current.isConnected) return
+        viewModelScope.launch {
+            _isSyncingSpotify.value = true
+            try {
+                if (current.connectionMethod == "LINK" && current.sourceUrl.isNotBlank()) {
+                    SpotifySyncHelper.syncFromPublicSpotifyUrl(current.sourceUrl).fold(
+                        onSuccess = { updated ->
+                            preferences.saveSpotifyProfile(updated)
+                            syncHomeAlbums(forceRefresh = true, notifyUser = false)
+                            showMessage("Refreshed Spotify sync (${updated.topArtists.size} artists)")
+                        },
+                        onFailure = { err ->
+                            showMessage(err.localizedMessage ?: "Spotify refresh failed")
+                        }
+                    )
+                } else if (current.connectionMethod == "OAUTH") {
+                    val clientId = current.customClientId.ifBlank { SpotifySyncHelper.configuredBuildClientId() }
+                    var activeToken = current.accessToken
+                    var activeRefresh = current.refreshToken
+                    var activeExpires = current.tokenExpiresAtMs
+                    if (System.currentTimeMillis() >= current.tokenExpiresAtMs - 60_000L &&
+                        current.refreshToken.isNotBlank() &&
+                        clientId.isNotBlank()
+                    ) {
+                        val refreshed = SpotifySyncHelper.refreshAccessToken(clientId, current.refreshToken).getOrNull()
+                        if (refreshed != null) {
+                            activeToken = refreshed.accessToken
+                            activeRefresh = refreshed.refreshToken
+                            activeExpires = System.currentTimeMillis() + refreshed.expiresInSec * 1000L
+                        }
+                    }
+                    if (activeToken.isBlank()) {
+                        showMessage("Spotify session expired. Please reconnect.")
+                        return@launch
+                    }
+                    SpotifySyncHelper.fetchUserSpotifyTaste(
+                        accessToken = activeToken,
+                        refreshToken = activeRefresh,
+                        expiresAtMs = activeExpires,
+                        customClientId = current.customClientId
+                    ).fold(
+                        onSuccess = { updated ->
+                            preferences.saveSpotifyProfile(updated)
+                            syncHomeAlbums(forceRefresh = true, notifyUser = false)
+                            showMessage("Refreshed Spotify taste (${updated.topArtists.size} artists)")
+                        },
+                        onFailure = { err ->
+                            showMessage(err.localizedMessage ?: "Spotify refresh failed")
+                        }
+                    )
+                }
+            } finally {
+                _isSyncingSpotify.value = false
+            }
+        }
+    }
+
+    fun disconnectSpotify() {
+        viewModelScope.launch {
+            preferences.clearSpotifyProfile()
+            _homeRefreshNonce.update { it + 1 }
+            showMessage("Disconnected Spotify sync")
+        }
+    }
+
     fun refreshHomeDiscovery() {
         repository.bumpDiscoveryGeneration()
         _homeRefreshNonce.update { it + 1 }
@@ -637,38 +1164,73 @@ class AmusicViewModel(
 
     fun loadHomeDiscovery(mood: String = _selectedMood.value, forceRefresh: Boolean = false) {
         _selectedMood.value = mood
-        viewModelScope.launch {
+        if (forceRefresh || _rawPersonalizedAlbums.value.isEmpty()) {
+            syncHomeAlbums(forceRefresh = forceRefresh, notifyUser = false)
+        }
+        moodFeedJob?.cancel()
+        moodFeedJob = viewModelScope.launch {
             _rawMoodFeed.value = FeedUiState.Loading
             val provider = settings.value.catalogProvider
-            repository.fetchTracksForMood(mood, provider).fold(
-                onSuccess = { list -> _rawMoodFeed.value = FeedUiState.Success(list) },
+            repository.fetchTracksForMood(mood, provider, forceRefresh = forceRefresh).fold(
+                onSuccess = { list ->
+                    if (_selectedMood.value == mood) {
+                        _rawMoodFeed.value = FeedUiState.Success(list)
+                        viewModelScope.launch {
+                            val synced = runCatching {
+                                repository.syncTracksArtworkWithYouTube(list, maxItems = 24)
+                            }.getOrNull() ?: return@launch
+                            if (synced != list && _selectedMood.value == mood) {
+                                _rawMoodFeed.value = FeedUiState.Success(synced)
+                                playbackController.refreshTracksMetadata(synced)
+                            }
+                        }
+                    }
+                },
                 onFailure = { err ->
-                    _rawMoodFeed.value = FeedUiState.Error(
-                        err.message ?: "Unable to load music catalog."
-                    )
+                    if (_selectedMood.value == mood) {
+                        _rawMoodFeed.value = FeedUiState.Error(
+                            err.message ?: "Unable to load music catalog."
+                        )
+                    }
                 }
             )
         }
         if (forceRefresh || _rawTrendingSongs.value.isEmpty()) {
             viewModelScope.launch {
-                val trending = runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
+                val trending = runCatching {
+                    repository.fetchTrendingSongs(forceRefresh = forceRefresh)
+                }.getOrDefault(emptyList())
                 if (trending.isNotEmpty()) {
                     _rawTrendingSongs.value = trending
+                    val synced = runCatching {
+                        repository.syncTracksArtworkWithYouTube(trending, maxItems = 24)
+                    }.getOrNull()
+                    if (synced != null && synced != trending) {
+                        _rawTrendingSongs.value = synced
+                        playbackController.refreshTracksMetadata(synced)
+                    }
                 }
             }
         }
         if (forceRefresh || _rawNewReleases.value.isEmpty()) {
             viewModelScope.launch {
-                if (!forceRefresh) delay(250L)
+                if (!forceRefresh) delay(200L)
                 val releases = runCatching { repository.fetchBollywoodNewReleases() }.getOrDefault(emptyList())
                 if (releases.isNotEmpty()) {
                     _rawNewReleases.value = releases
+                    val synced = runCatching {
+                        repository.syncTracksArtworkWithYouTube(releases, maxItems = 20)
+                    }.getOrNull()
+                    if (synced != null && synced != releases) {
+                        _rawNewReleases.value = synced
+                        playbackController.refreshTracksMetadata(synced)
+                    }
                 }
             }
         }
         if (_curatedPlaylists.value.all { it.tracks.isEmpty() }) {
             viewModelScope.launch {
-                delay(500L)
+                delay(450L)
                 val loaded = runCatching { repository.loadCuratedPlaylistsWithArt() }.getOrNull() ?: return@launch
                 _curatedPlaylists.update { current ->
                     val byId = current.associateBy { it.id }
@@ -697,7 +1259,7 @@ class AmusicViewModel(
         loadHomeDiscovery(mood)
     }
 
-    // TinyFish AI: Read listener's mood & build playable Bollywood/Spotify mix
+    // TinyFish AI: Read listener's mood & build playable mood-tailored mix + official albums
     fun readMoodWithAi(userMoodPrompt: String) {
         viewModelScope.launch {
             _moodUiState.value = MoodUiState.Loading
@@ -708,20 +1270,146 @@ class AmusicViewModel(
                     recentTracks = recentHistory.value,
                     hourOfDay = hour
                 )
-                val resolvedTracks = repository.fetchTracksForQueries(reading.searchQueries)
-                val resolvedAlbums = repository.searchAlbums(userMoodPrompt.ifBlank { reading.detectedMood })
+                val albumSeeds = (reading.albumQueries + listOfNotNull(
+                    userMoodPrompt.trim().takeIf { it.isNotBlank() }
+                )).distinctBy { it.lowercase() }.take(4)
+
+                val (resolvedTracks, resolvedAlbums) = coroutineScope {
+                    val tracksDeferred = async { repository.fetchTracksForQueries(reading.searchQueries) }
+                    val albumsDeferred = albumSeeds.map { q ->
+                        async { runCatching { repository.searchAlbums(q) }.getOrDefault(emptyList()) }
+                    }
+                    val tracks = tracksDeferred.await()
+                    val albums = albumsDeferred.awaitAll()
+                        .flatten()
+                        .filterNot { isJunkCompilationAlbum(it.title, it.artist) }
+                        .distinctBy { it.title.trim().lowercase() }
+                        .take(8)
+                    tracks to albums
+                }
                 val favs = favoriteIds.value
                 val dls = downloadedIds.value
                 val enriched = resolvedTracks.map {
                     it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls)
                 }
                 _moodUiState.value = MoodUiState.Success(reading.copy(tracks = enriched, albums = resolvedAlbums))
+                launch {
+                    val synced = repository.syncTracksArtworkWithYouTube(enriched, maxItems = 18)
+                    val cur = _moodUiState.value
+                    if (cur is MoodUiState.Success && cur.result.playlistTitle == reading.playlistTitle) {
+                        val favIdsNow = favoriteIds.value
+                        val dlIdsNow = downloadedIds.value
+                        val updated = synced.map { it.copy(isFavorite = it.id in favIdsNow, isDownloaded = it.id in dlIdsNow) }
+                        _moodUiState.value = MoodUiState.Success(cur.result.copy(tracks = updated))
+                        playbackController.refreshTracksMetadata(updated)
+                    }
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _moodUiState.value = MoodUiState.Error(
                     e.localizedMessage ?: "TinyFish AI could not read your mood right now."
                 )
+            }
+        }
+    }
+
+    fun generateAndPlayVoiceAiQueue(spokenOrTypedPrompt: String) {
+        val cleanPrompt = spokenOrTypedPrompt.trim()
+        if (cleanPrompt.isBlank()) {
+            showMessage("Speak what kind of songs you want to hear")
+            return
+        }
+        voiceQueueJob?.cancel()
+        searchAutoQueueJob?.cancel()
+        voiceQueueJob = viewModelScope.launch {
+            _isGeneratingVoiceQueue.value = true
+            _moodUiState.value = MoodUiState.Loading
+            showMessage("AI is building your queue for \"$cleanPrompt\"…")
+            try {
+                val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+                val plan = aiService.generateAiQueueFromPrompt(
+                    userPrompt = cleanPrompt,
+                    recentTracks = recentHistory.value,
+                    hourOfDay = hour
+                )
+                val albumSeeds = (plan.albumQueries + listOf(cleanPrompt))
+                    .distinctBy { it.lowercase() }
+                    .take(4)
+
+                val (resolvedTracks, resolvedAlbums) = coroutineScope {
+                    val tracksDeferred = async {
+                        repository.fetchTracksForQueries(plan.searchQueries.take(25))
+                    }
+                    val albumsDeferred = albumSeeds.map { q ->
+                        async { runCatching { repository.searchAlbums(q) }.getOrDefault(emptyList()) }
+                    }
+                    val primaryTracks = tracksDeferred.await()
+                    val combinedTracks = if (primaryTracks.size >= 20) {
+                        primaryTracks
+                    } else {
+                        val fallbackSearch = repository.searchTracks(cleanPrompt, settings.value.catalogProvider)
+                            .getOrDefault(emptyList())
+                        val extraRelated = primaryTracks.firstOrNull()?.let { seed ->
+                            runCatching { repository.fetchRelatedTracks(seed, limit = 20) }.getOrDefault(emptyList())
+                        }.orEmpty()
+                        deduplicateTracksBySongKey(primaryTracks + fallbackSearch + extraRelated)
+                    }
+                    val wantsRetro = cleanPrompt.contains("90s", true) ||
+                        cleanPrompt.contains("old", true) ||
+                        cleanPrompt.contains("purana", true) ||
+                        cleanPrompt.contains("retro", true)
+                    val tracks = (if (wantsRetro) combinedTracks else sortTracksNewestFirst(combinedTracks))
+                        .take(25)
+                    val albums = albumsDeferred.awaitAll()
+                        .flatten()
+                        .filterNot { isJunkCompilationAlbum(it.title, it.artist) }
+                        .distinctBy { it.title.trim().lowercase() }
+                        .take(8)
+                    tracks to albums
+                }
+
+                val favs = favoriteIds.value
+                val dls = downloadedIds.value
+                val enriched = resolvedTracks.map {
+                    it.copy(isFavorite = it.id in favs, isDownloaded = it.id in dls)
+                }
+
+                _moodUiState.value = MoodUiState.Success(
+                    plan.copy(tracks = enriched, albums = resolvedAlbums)
+                )
+
+                if (enriched.isNotEmpty()) {
+                    playbackController.playTrack(
+                        track = enriched.first(),
+                        queue = enriched,
+                        skipInitialAutoAppend = enriched.size >= 20
+                    )
+                    playbackController.refreshTracksMetadata(enriched)
+                    showMessage("Playing ${enriched.size} AI-curated songs · ${plan.playlistTitle}")
+                    launch {
+                        val synced = repository.syncTracksArtworkWithYouTube(enriched, maxItems = 25)
+                        val favIdsNow = favoriteIds.value
+                        val dlIdsNow = downloadedIds.value
+                        val updated = synced.map { it.copy(isFavorite = it.id in favIdsNow, isDownloaded = it.id in dlIdsNow) }
+                        playbackController.refreshTracksMetadata(updated)
+                        val cur = _moodUiState.value
+                        if (cur is MoodUiState.Success && cur.result.playlistTitle == plan.playlistTitle) {
+                            _moodUiState.value = MoodUiState.Success(cur.result.copy(tracks = updated))
+                        }
+                    }
+                } else {
+                    showMessage("Could not match playable songs for \"$cleanPrompt\". Try another vibe.")
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _moodUiState.value = MoodUiState.Error(
+                    e.localizedMessage ?: "AI could not generate your queue right now."
+                )
+                showMessage("AI queue generation failed. Please try again.")
+            } finally {
+                _isGeneratingVoiceQueue.value = false
             }
         }
     }
@@ -737,16 +1425,45 @@ class AmusicViewModel(
 
     // TinyFish AI: Song DNA analysis
     fun loadSongDna(track: Track) {
-        viewModelScope.launch {
-            _songDnaState.value = SongDnaUiState.Loading
+        songDnaJob?.cancel()
+        songDnaJob = viewModelScope.launch {
+            _rawSongDnaState.value = SongDnaUiState.Loading
             try {
                 val dna = aiService.analyzeSongDna(track)
-                val similar = repository.fetchTracksForQueries(dna.similarQueries)
-                _songDnaState.value = SongDnaUiState.Success(dna, similar)
+                val seedKey = normalizeTrackKey(track).ifBlank { normalizeSongKey(track.title) }
+                val excludedKeys = if (seedKey.isNotEmpty()) setOf(seedKey) else emptySet()
+                val queried = repository.fetchTracksForQueries(
+                    queries = dna.similarQueries,
+                    excludeIds = setOf(track.id),
+                    excludeKeys = excludedKeys,
+                    excludeTitles = listOf(track.title)
+                )
+                val dedupedQueried = deduplicateTracksBySongKey(
+                    tracks = queried,
+                    extraExcludedIds = setOf(track.id),
+                    extraExcludedKeys = excludedKeys,
+                    extraExcludedTitles = listOf(track.title)
+                )
+                val mergedSimilar = if (dedupedQueried.size >= 5) {
+                    dedupedQueried.take(10)
+                } else {
+                    val relatedFallback = repository.fetchRelatedTracks(
+                        seedTrack = track,
+                        excludeIds = setOf(track.id) + dedupedQueried.map { it.id },
+                        limit = 10
+                    )
+                    deduplicateTracksBySongKey(
+                        tracks = dedupedQueried + relatedFallback,
+                        extraExcludedIds = setOf(track.id),
+                        extraExcludedKeys = excludedKeys,
+                        extraExcludedTitles = listOf(track.title)
+                    ).take(10)
+                }
+                _rawSongDnaState.value = SongDnaUiState.Success(dna, mergedSimilar)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _songDnaState.value = SongDnaUiState.Error(
+                _rawSongDnaState.value = SongDnaUiState.Error(
                     e.localizedMessage ?: "Failed to analyze Song DNA."
                 )
             }
@@ -754,46 +1471,105 @@ class AmusicViewModel(
     }
 
     fun resetSongDna() {
-        _songDnaState.value = SongDnaUiState.Idle
+        songDnaJob?.cancel()
+        _rawSongDnaState.value = SongDnaUiState.Idle
     }
 
-    // TinyFish AI: Radio queue from any song
+    // AI Radio queue from any song (20-25 zero-repeat matched songs)
     fun startAiRadio(seedTrack: Track) {
         viewModelScope.launch {
-            showMessage("Building AI Radio for \"${seedTrack.title}\"…")
+            playbackController.setFlowState(sparking = true, vibeLabel = "AI Auto-Queue")
+            showMessage("Building 20–25 song AI Radio for \"${seedTrack.title}\"…")
+            val recent = recentHistory.value
+            val excludedIds = (recent.take(25).map { it.id } + seedTrack.id).toSet()
+            val excludedKeys = (recent.take(25) + seedTrack)
+                .map { normalizeTrackKey(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val excludedTitles = (recent.take(25).map { it.title } + seedTrack.title).distinct()
             try {
-                val queries = aiService.generateRadioQueries(seedTrack)
-                val tracks = repository.fetchTracksForQueries(queries)
-                if (tracks.isNotEmpty()) {
-                    if (playerState.value.currentTrack?.id == seedTrack.id) {
-                        playbackController.replaceUpcomingQueue(tracks)
-                    } else {
-                        playbackController.playTrack(seedTrack, listOf(seedTrack) + tracks)
-                    }
-                    showMessage("AI Radio queued ${tracks.size} matching songs")
+                val queriesDeferred = async {
+                    aiService.generateRadioQueries(
+                        seedTrack = seedTrack,
+                        recentTracks = recent,
+                        excludeTitles = excludedTitles,
+                        vibeTag = playerState.value.flowVibeLabel
+                    )
+                }
+                val relatedDeferred = async {
+                    runCatching {
+                        repository.fetchRelatedTracks(
+                            seedTrack = seedTrack,
+                            excludeIds = excludedIds,
+                            limit = 24,
+                            excludeTitles = excludedTitles
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val queries = queriesDeferred.await()
+                val aiTracks = if (queries.isNotEmpty()) {
+                    runCatching {
+                        repository.fetchTracksForQueries(
+                            queries = queries.take(25),
+                            excludeIds = excludedIds,
+                            excludeKeys = excludedKeys,
+                            excludeTitles = excludedTitles
+                        )
+                    }.getOrDefault(emptyList())
                 } else {
-                    val fallback = repository.fetchRelatedTracks(seedTrack, limit = 10)
-                    if (fallback.isNotEmpty()) {
-                        playbackController.replaceUpcomingQueue(fallback)
-                        showMessage("Auto-queued ${fallback.size} matching songs")
-                    } else {
-                        showMessage("Could not find radio tracks right now")
+                    emptyList()
+                }
+                val relatedTracks = relatedDeferred.await()
+
+                val combined = deduplicateTracksBySongKey(
+                    tracks = aiTracks + relatedTracks,
+                    extraExcludedIds = excludedIds,
+                    extraExcludedKeys = excludedKeys,
+                    extraExcludedTitles = excludedTitles
+                )
+                val finalTracks = if (combined.size >= 20) {
+                    combined.take(24)
+                } else {
+                    val backfill = trendingSongs.value.ifEmpty {
+                        runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
                     }
+                    deduplicateTracksBySongKey(
+                        tracks = combined + backfill,
+                        extraExcludedIds = excludedIds,
+                        extraExcludedKeys = excludedKeys,
+                        extraExcludedTitles = excludedTitles
+                    ).take(24)
+                }
+
+                if (finalTracks.isNotEmpty()) {
+                    if (playerState.value.currentTrack?.id == seedTrack.id) {
+                        playbackController.replaceUpcomingQueue(finalTracks)
+                    } else {
+                        playbackController.playTrack(seedTrack, listOf(seedTrack) + finalTracks, skipInitialAutoAppend = true)
+                    }
+                    showMessage("AI Radio queued ${finalTracks.size} zero-repeat songs")
+                } else {
+                    showMessage("Could not find radio tracks right now")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val fallback = repository.fetchRelatedTracks(seedTrack, limit = 10)
+                val fallback = repository.fetchRelatedTracks(seedTrack, excludeIds = excludedIds, limit = 24)
                 if (fallback.isNotEmpty()) {
                     if (playerState.value.currentTrack?.id == seedTrack.id) {
                         playbackController.replaceUpcomingQueue(fallback)
                     } else {
-                        playbackController.playTrack(seedTrack, listOf(seedTrack) + fallback)
+                        playbackController.playTrack(seedTrack, listOf(seedTrack) + fallback, skipInitialAutoAppend = true)
                     }
                     showMessage("Queued ${fallback.size} matching songs")
                 } else {
                     showMessage(e.localizedMessage ?: "AI Radio unavailable")
                 }
+            } finally {
+                playbackController.setFlowState(
+                    sparking = false,
+                    vibeLabel = _autoTasteBadge.value.ifBlank { "AI Auto-Queue" }
+                )
             }
         }
     }
@@ -878,10 +1654,11 @@ class AmusicViewModel(
         searchJob?.cancel()
         if (query.isBlank()) {
             _rawSearchState.value = FeedUiState.Success(emptyList())
+            _rawSearchAlbums.value = emptyList()
             return
         }
         searchJob = viewModelScope.launch {
-            delay(380L)
+            delay(280L)
             executeSearch(query)
         }
     }
@@ -890,7 +1667,7 @@ class AmusicViewModel(
         _searchQuery.value = query
         searchJob?.cancel()
         if (query.isBlank()) return
-        viewModelScope.launch {
+        searchJob = viewModelScope.launch {
             preferences.addRecentSearch(query)
             executeSearch(query)
         }
@@ -898,11 +1675,39 @@ class AmusicViewModel(
 
     private suspend fun executeSearch(query: String) {
         _rawSearchState.value = FeedUiState.Loading
-        val result = repository.searchTracks(query, settings.value.catalogProvider)
-        val albums = runCatching { repository.searchAlbums(query) }.getOrDefault(emptyList())
+        val (result, albums) = coroutineScope {
+            val tracksDeferred = async { repository.searchTracks(query, settings.value.catalogProvider) }
+            val albumsDeferred = async { runCatching { repository.searchAlbums(query) }.getOrDefault(emptyList()) }
+            tracksDeferred.await() to albumsDeferred.await()
+        }
         _rawSearchAlbums.value = albums
         result.fold(
-            onSuccess = { tracks -> _rawSearchState.value = FeedUiState.Success(tracks) },
+            onSuccess = { tracks ->
+                _rawSearchState.value = FeedUiState.Success(tracks)
+                // Background artwork sync via YouTube Music / YouTube across visible search results
+                val duplicateArt = repository.findDuplicateArtworkUrls(tracks)
+                val toSync = tracks.filter {
+                    repository.trackNeedsArtworkVerification(it, duplicateArt) || !isAuthoritativeMusicArtworkUrl(it.artworkUrl)
+                }
+                if (toSync.isNotEmpty()) {
+                    viewModelScope.launch {
+                        val targetSlice = toSync.take(30)
+                        val polished = runCatching {
+                            repository.syncTracksArtworkWithYouTube(
+                                tracks = targetSlice,
+                                extraDuplicateArtUrls = duplicateArt,
+                                maxItems = 30
+                            )
+                        }.getOrNull() ?: return@launch
+                        val polishedById = polished.associateBy { it.id }
+                        val merged = tracks.map { polishedById[it.id] ?: it }
+                        if (_searchQuery.value.trim() == query.trim() && merged != tracks) {
+                            _rawSearchState.value = FeedUiState.Success(merged)
+                            playbackController.refreshTracksMetadata(polished)
+                        }
+                    }
+                }
+            },
             onFailure = { err ->
                 _rawSearchState.value = FeedUiState.Error(
                     err.message ?: "Search failed. Check your connection."
@@ -915,25 +1720,208 @@ class AmusicViewModel(
         viewModelScope.launch { preferences.clearRecentSearches() }
     }
 
-    fun playTrack(track: Track, queue: List<Track>) {
+    fun openAlbum(album: AlbumCollection) {
+        albumLoadJob?.cancel()
+        _rawSelectedAlbum.value = album
+        if (album.tracks.isNotEmpty() && album.tracks.all { it.streamUrl.isNotBlank() }) {
+            _isLoadingAlbumTracks.value = false
+            return
+        }
+        _isLoadingAlbumTracks.value = true
+        albumLoadJob = viewModelScope.launch {
+            try {
+                val hydrated = repository.fetchAlbumTracks(album)
+                if (_rawSelectedAlbum.value?.id == album.id) {
+                    _rawSelectedAlbum.value = hydrated
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep lightweight metadata visible even if fetch fails
+            } finally {
+                if (_rawSelectedAlbum.value?.id == album.id) {
+                    _isLoadingAlbumTracks.value = false
+                }
+            }
+        }
+    }
+
+    fun dismissAlbum() {
+        albumLoadJob?.cancel()
+        _rawSelectedAlbum.value = null
+        _isLoadingAlbumTracks.value = false
+    }
+
+    fun playFromSearch(track: Track, searchTracks: List<Track> = emptyList()) {
         if (playerState.value.contentMode == PlayerContentMode.VIDEO) {
             playbackController.setContentMode(PlayerContentMode.SONG)
         }
-        val expandedQueue = if (settings.value.autoCreateQueue && queue.size <= 1) {
-            val pool = (trendingSongs.value + newReleases.value + (moodFeed.value as? FeedUiState.Success)?.tracks.orEmpty())
-                .filter { it.id != track.id }
-                .distinctBy { it.id }
-                .take(10)
-            listOf(track) + pool
-        } else {
-            queue
+        val extraDupArt = repository.findDuplicateArtworkUrls(searchTracks)
+        if (!settings.value.autoCreateQueue) {
+            searchAutoQueueJob?.cancel()
+            val cleanQueue = deduplicateTracksBySongKey(
+                tracks = searchTracks.ifEmpty { listOf(track) },
+                preferredFirst = null
+            ).let { list -> if (list.any { it.id == track.id }) list else listOf(track) + list }
+            playbackController.playTrack(track, cleanQueue)
+            verifyTrackArtworkIfNeeded(track, extraDupArt)
+            return
         }
-        playbackController.playTrack(track, expandedQueue)
+        launchAutoSimilarQueue(track, extraDupArt)
+    }
+
+    fun playTrack(
+        track: Track,
+        queue: List<Track> = listOf(track),
+        preserveExplicitQueue: Boolean = false
+    ) {
+        if (playerState.value.contentMode == PlayerContentMode.VIDEO) {
+            playbackController.setContentMode(PlayerContentMode.SONG)
+        }
+        val extraDupArt = repository.findDuplicateArtworkUrls(queue)
+        if (settings.value.autoCreateQueue && !preserveExplicitQueue) {
+            launchAutoSimilarQueue(track, extraDupArt)
+            return
+        }
+        searchAutoQueueJob?.cancel()
+        val deduped = deduplicateTracksBySongKey(queue)
+        val finalQueue = if (deduped.any { it.id == track.id }) deduped else listOf(track) + deduped
+        playbackController.playTrack(track, finalQueue)
+        verifyTrackArtworkIfNeeded(track, extraDupArt)
+    }
+
+    private fun verifyTrackArtworkIfNeeded(
+        track: Track,
+        extraDuplicateArtUrls: Set<String> = emptySet()
+    ) {
+        val needsSync = !isAuthoritativeMusicArtworkUrl(track.artworkUrl) ||
+            repository.trackNeedsArtworkVerification(track, extraDuplicateArtUrls)
+        if (!needsSync) return
+        trackArtworkVerifyJob?.cancel()
+        trackArtworkVerifyJob = viewModelScope.launch {
+            val repaired = runCatching {
+                repository.syncTracksArtworkWithYouTube(
+                    tracks = listOf(track),
+                    extraDuplicateArtUrls = extraDuplicateArtUrls,
+                    maxItems = 1
+                ).firstOrNull()
+            }.getOrNull() ?: return@launch
+            if (repaired.artworkUrl != track.artworkUrl || repaired.album != track.album || repaired.youtubeVideoId != track.youtubeVideoId) {
+                playbackController.refreshTracksMetadata(listOf(repaired))
+                repository.persistSyncedTrackArtwork(repaired)
+            }
+        }
+    }
+
+    private fun launchAutoSimilarQueue(
+        track: Track,
+        extraDuplicateArtUrls: Set<String> = emptySet()
+    ) {
+        searchAutoQueueJob?.cancel()
+        playbackController.playTrack(track, listOf(track), skipInitialAutoAppend = true)
+        verifyTrackArtworkIfNeeded(track, extraDuplicateArtUrls)
+        searchAutoQueueJob = viewModelScope.launch {
+            val activeVibe = playerState.value.flowVibeLabel.ifBlank { "Auto Match" }
+            playbackController.setFlowState(sparking = true, vibeLabel = activeVibe)
+            try {
+                val recent = recentHistory.value
+                val excludedIds = (recent.take(25).map { it.id } + track.id).toSet()
+                val excludedKeys = (recent.take(25) + track)
+                    .map { normalizeTrackKey(it) }
+                    .filter { it.isNotEmpty() }
+                    .toSet()
+                val excludedTitles = (recent.take(25).map { it.title } + track.title).distinct()
+
+                val queriesDeferred = async {
+                    runCatching {
+                        aiService.generateRadioQueries(
+                            seedTrack = track,
+                            recentTracks = recent,
+                            excludeTitles = excludedTitles,
+                            vibeTag = activeVibe
+                        )
+                    }.getOrDefault(emptyList())
+                }
+                val relatedDeferred = async {
+                    runCatching {
+                        repository.fetchRelatedTracks(
+                            seedTrack = track,
+                            excludeIds = excludedIds,
+                            limit = 24,
+                            excludeTitles = excludedTitles
+                        )
+                    }.getOrDefault(emptyList())
+                }
+
+                val aiQueries = queriesDeferred.await()
+                val aiTracks = if (aiQueries.isNotEmpty()) {
+                    runCatching {
+                        repository.fetchTracksForQueries(
+                            queries = aiQueries.take(25),
+                            excludeIds = excludedIds,
+                            excludeKeys = excludedKeys,
+                            excludeTitles = excludedTitles
+                        )
+                    }.getOrDefault(emptyList())
+                } else {
+                    emptyList()
+                }
+                val relatedTracks = relatedDeferred.await()
+
+                val mergedQueue = deduplicateTracksBySongKey(
+                    tracks = aiTracks + relatedTracks,
+                    extraExcludedIds = excludedIds,
+                    extraExcludedKeys = excludedKeys,
+                    extraExcludedTitles = excludedTitles
+                )
+
+                val similarQueue = if (mergedQueue.size >= 20) {
+                    mergedQueue.take(24)
+                } else {
+                    val backfill = trendingSongs.value.ifEmpty {
+                        runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
+                    }
+                    deduplicateTracksBySongKey(
+                        tracks = mergedQueue + backfill,
+                        extraExcludedIds = excludedIds,
+                        extraExcludedKeys = excludedKeys,
+                        extraExcludedTitles = excludedTitles
+                    ).take(24)
+                }
+
+                if (similarQueue.isNotEmpty() && playerState.value.currentTrack?.id == track.id) {
+                    playbackController.replaceUpcomingQueue(similarQueue)
+                    val syncedQueue = runCatching {
+                        repository.syncTracksArtworkWithYouTube(similarQueue, maxItems = 24)
+                    }.getOrNull()
+                    if (syncedQueue != null && syncedQueue != similarQueue && playerState.value.currentTrack?.id == track.id) {
+                        playbackController.refreshTracksMetadata(syncedQueue)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                val fallback = runCatching {
+                    repository.fetchRelatedTracks(track, excludeIds = setOf(track.id), limit = 24)
+                }.getOrDefault(emptyList())
+                if (fallback.isNotEmpty() && playerState.value.currentTrack?.id == track.id) {
+                    playbackController.replaceUpcomingQueue(fallback)
+                }
+            } finally {
+                val nextLabel = if (activeVibe.equals("Auto Match", ignoreCase = true)) {
+                    _autoTasteBadge.value.takeIf { it.isNotBlank() } ?: "Auto Match"
+                } else {
+                    activeVibe
+                }
+                playbackController.setFlowState(sparking = false, vibeLabel = nextLabel)
+            }
+        }
     }
 
     fun shufflePlayAll(tracks: List<Track>) {
         if (tracks.isEmpty()) return
-        val shuffled = tracks.shuffled()
+        val unique = deduplicateTracksBySongKey(tracks)
+        val shuffled = unique.shuffled()
         playbackController.playTrack(shuffled.first(), shuffled)
     }
 
@@ -964,7 +1952,7 @@ class AmusicViewModel(
                 val starter = personalizedSongs.value.firstOrNull()
                     ?: trendingSongs.value.firstOrNull()
                 if (starter != null) {
-                    playbackController.playTrack(starter, listOf(starter))
+                    playbackController.playTrack(starter, listOf(starter), skipInitialAutoAppend = true)
                     sparkMusicFlow(starter, snapshot.flowVibeLabel)
                 }
             }
@@ -977,42 +1965,75 @@ class AmusicViewModel(
         flowSparkJob?.cancel()
         flowSparkJob = viewModelScope.launch {
             playbackController.setFlowState(sparking = true, vibeLabel = activeVibe)
+            val recent = recentHistory.value
+            val excludedIds = (recent.take(25).map { it.id } + seedTrack.id).toSet()
+            val excludedKeys = (recent.take(25) + seedTrack)
+                .map { normalizeTrackKey(it) }
+                .filter { it.isNotEmpty() }
+                .toSet()
+            val excludedTitles = (recent.take(25).map { it.title } + seedTrack.title).distinct()
             try {
-                val queries = aiService.generateFlowQueries(seedTrack, activeVibe)
-                val primaryDeferred = async { repository.fetchTracksForQueries(queries) }
+                val queries = aiService.generateFlowQueries(
+                    seedTrack = seedTrack,
+                    vibeTag = activeVibe,
+                    recentTracks = recent,
+                    excludeTitles = excludedTitles
+                )
+                val primaryDeferred = async {
+                    repository.fetchTracksForQueries(
+                        queries = queries.take(25),
+                        excludeIds = excludedIds,
+                        excludeKeys = excludedKeys,
+                        excludeTitles = excludedTitles
+                    )
+                }
                 val relatedDeferred = async {
-                    repository.fetchRelatedTracks(seedTrack = seedTrack, limit = 12)
+                    repository.fetchRelatedTracks(
+                        seedTrack = seedTrack,
+                        excludeIds = excludedIds,
+                        limit = 24,
+                        extraQueries = queries.take(4),
+                        excludeTitles = excludedTitles
+                    )
                 }
                 val primaryTracks = primaryDeferred.await()
-                    .filter { it.id != seedTrack.id }
-                    .distinctBy { it.id }
                 val relatedTracks = relatedDeferred.await()
-                    .filter { it.id != seedTrack.id }
-                    .distinctBy { it.id }
-                val tracks = (primaryTracks + relatedTracks).distinctBy { it.id }.take(15)
+                val combined = deduplicateTracksBySongKey(
+                    tracks = primaryTracks + relatedTracks,
+                    extraExcludedIds = excludedIds,
+                    extraExcludedKeys = excludedKeys,
+                    extraExcludedTitles = excludedTitles
+                )
+                val tracks = if (combined.size >= 20) {
+                    combined.take(24)
+                } else {
+                    val backfill = trendingSongs.value.ifEmpty {
+                        runCatching { repository.fetchTrendingSongs() }.getOrDefault(emptyList())
+                    }
+                    deduplicateTracksBySongKey(
+                        tracks = combined + backfill,
+                        extraExcludedIds = excludedIds,
+                        extraExcludedKeys = excludedKeys,
+                        extraExcludedTitles = excludedTitles
+                    ).take(24)
+                }
                 if (tracks.isNotEmpty()) {
                     if (playerState.value.currentTrack?.id == seedTrack.id) {
                         playbackController.replaceUpcomingQueue(tracks)
                     } else {
-                        playbackController.playTrack(seedTrack, listOf(seedTrack) + tracks)
+                        playbackController.playTrack(seedTrack, listOf(seedTrack) + tracks, skipInitialAutoAppend = true)
                     }
                     if (!playerState.value.isPlaying && !playerState.value.isBuffering) {
                         playbackController.togglePlayPause()
                     }
                     showMessage("Music Flow synced · $activeVibe (${tracks.size} songs)")
                 } else {
-                    val fallback = repository.fetchTrendingSongs().filter { it.id != seedTrack.id }.take(10)
-                    if (fallback.isNotEmpty()) {
-                        playbackController.replaceUpcomingQueue(fallback)
-                        showMessage("Music Flow queued ${fallback.size} matching songs")
-                    } else {
-                        showMessage("Keeping your current Music Flow active")
-                    }
+                    showMessage("Keeping your current Music Flow active")
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                val fallback = repository.fetchRelatedTracks(seedTrack, limit = 10)
+                val fallback = repository.fetchRelatedTracks(seedTrack, limit = 24)
                 if (fallback.isNotEmpty()) {
                     playbackController.replaceUpcomingQueue(fallback)
                     showMessage("Music Flow queued ${fallback.size} matching songs")
@@ -1021,6 +2042,16 @@ class AmusicViewModel(
                 playbackController.setFlowState(sparking = false, vibeLabel = activeVibe)
             }
         }
+    }
+
+    fun fillQueueTo25WithAi() {
+        val current = playerState.value.currentTrack
+        if (current == null) {
+            showMessage("Play a song first to fill queue with 20–25 matching songs")
+            return
+        }
+        showMessage("Expanding queue with 20–25 zero-repeat matching songs…")
+        playbackController.extendQueueWithAiNow()
     }
 
     fun toggleFavorite(track: Track) {
@@ -1247,6 +2278,7 @@ class AmusicViewModel(
     }
 
     fun setAutoCreateQueue(enabled: Boolean) {
+        playbackController.setAutoCreateQueue(enabled)
         viewModelScope.launch { preferences.setAutoCreateQueue(enabled) }
     }
 

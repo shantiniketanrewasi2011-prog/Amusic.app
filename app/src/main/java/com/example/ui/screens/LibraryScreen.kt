@@ -78,7 +78,6 @@ import com.example.model.AlbumCollection
 import com.example.model.Playlist
 import com.example.model.Track
 import com.example.ui.components.AlbumCardHorizontal
-import com.example.ui.components.AlbumDetailSheet
 import com.example.ui.components.ArtworkImage
 import com.example.ui.components.TrackListItem
 import com.example.ui.theme.SyneFontFamily
@@ -111,6 +110,7 @@ fun LibraryScreen(
     onDeletePlaylist: (Long) -> Unit,
     onOpenPlaylist: (Playlist) -> Unit,
     onToggleSaveAlbum: (AlbumCollection) -> Unit = {},
+    onOpenAlbum: (AlbumCollection) -> Unit = {},
     onOpenWrapped: () -> Unit,
     onPlayTrack: (Track, List<Track>) -> Unit,
     onAddToQueue: (Track) -> Unit = {},
@@ -124,7 +124,6 @@ fun LibraryScreen(
     var selectedTab by rememberSaveable { mutableStateOf(LibraryTab.PLAYLISTS) }
     var playlistsGridView by rememberSaveable { mutableStateOf(false) }
     var albumsListView by rememberSaveable { mutableStateOf(false) }
-    var selectedAlbum by remember { mutableStateOf<AlbumCollection?>(null) }
     val savedAlbumKeys = remember(savedAlbums) {
         savedAlbums.flatMap { listOf(it.id, it.title.trim().lowercase()) }.toSet()
     }
@@ -322,7 +321,7 @@ fun LibraryScreen(
                         items(libraryAlbums.take(10), key = { "rec_alb_${it.id}_${it.title}" }) { album ->
                             AlbumCardHorizontal(
                                 album = album,
-                                onClick = { selectedAlbum = album }
+                                onClick = { onOpenAlbum(album) }
                             )
                         }
                     }
@@ -337,7 +336,7 @@ fun LibraryScreen(
                             EmptyLibraryCard(
                                 icon = Icons.Filled.Album,
                                 title = "No music albums yet",
-                                subtitle = "Play tracks on Home or save any album to see your YouTube Music style Albums collection here."
+                                subtitle = "Play tracks on Home or save any album to build your Studio Albums collection here."
                             )
                         }
                     } else if (albumsListView) {
@@ -347,7 +346,7 @@ fun LibraryScreen(
                                 album = album,
                                 isSaved = isSaved,
                                 horizontalPadding = hPad,
-                                onClick = { selectedAlbum = album }
+                                onClick = { onOpenAlbum(album) }
                             )
                         }
                     } else {
@@ -364,7 +363,7 @@ fun LibraryScreen(
                                     LibraryAlbumGridCard(
                                         album = album,
                                         isSaved = isSaved,
-                                        onClick = { selectedAlbum = album },
+                                        onClick = { onOpenAlbum(album) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -749,24 +748,6 @@ fun LibraryScreen(
             }
             }
         }
-
-        selectedAlbum?.let { album ->
-            val isSaved = album.id in savedAlbumKeys || album.title.trim().lowercase() in savedAlbumKeys
-            AlbumDetailSheet(
-                album = album,
-                currentTrackId = currentTrackId,
-                isPlaying = isPlaying,
-                downloadingIds = downloadingIds,
-                isSaved = isSaved,
-                onToggleSaveAlbum = onToggleSaveAlbum,
-                onDismiss = { selectedAlbum = null },
-                onPlayTrack = { track, queue -> onPlayTrack(track, queue) },
-                onShufflePlay = onShufflePlay,
-                onToggleFavorite = onToggleFavorite,
-                onAddToQueue = onAddToQueue,
-                onOpenTrackOptions = onOpenTrackOptions
-            )
-        }
     }
 }
 
@@ -842,7 +823,8 @@ private fun LibraryAlbumGridCard(
             )
             Text(
                 text = buildString {
-                    append("Album · ")
+                    append(album.sourceLabel)
+                    append(" · ")
                     append(album.artist)
                 },
                 style = MaterialTheme.typography.bodySmall,
@@ -1087,7 +1069,12 @@ private fun SpotifyAlbumListRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "Album · ${album.artist} · ${album.tracks.size} songs",
+                text = buildString {
+                    append(album.sourceLabel)
+                    append(" · ")
+                    append(album.artist)
+                    if (album.tracks.isNotEmpty()) append(" · ${album.tracks.size} songs")
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,

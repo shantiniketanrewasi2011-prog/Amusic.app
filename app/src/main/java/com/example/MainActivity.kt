@@ -135,6 +135,7 @@ import com.example.ui.components.CreatePlaylistDialog
 import com.example.ui.components.CustomizeFlashCardsSheet
 import com.example.ui.components.HdSoundStudioSheet
 import com.example.ui.components.MiniPlayerBar
+import com.example.ui.components.SongDnaSheet
 import com.example.ui.components.SpotifyTabletSidebar
 import com.example.ui.components.TabletSidebarNavItem
 import com.example.ui.components.TrackOptionsSheet
@@ -190,6 +191,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        intent?.data?.let { viewModel.handleSpotifyAuthCallback(it) }
         setContent {
             val settings by viewModel.settings.collectAsStateWithLifecycle()
 
@@ -201,6 +203,12 @@ class MainActivity : ComponentActivity() {
                 AmusicAppRoot(viewModel = viewModel)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.data?.let { viewModel.handleSpotifyAuthCallback(it) }
     }
 
     override fun onStop() {
@@ -220,7 +228,12 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     val currentTrack by remember(viewModel) {
         viewModel.playerState
             .map { it.currentTrack }
-            .distinctUntilChanged { a, b -> a?.id == b?.id }
+            .distinctUntilChanged { a, b ->
+                a?.id == b?.id &&
+                    a?.artworkUrl == b?.artworkUrl &&
+                    a?.album == b?.album &&
+                    a?.isFavorite == b?.isFavorite
+            }
     }.collectAsStateWithLifecycle(initialValue = null)
     val isPlaying by remember(viewModel) {
         viewModel.playerState
@@ -234,6 +247,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = true)
     val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
+    val isGeneratingVoiceQueue by viewModel.isGeneratingVoiceQueue.collectAsStateWithLifecycle()
     val activeUpdateBanner by viewModel.activeUpdateBanner.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -254,7 +268,6 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     var showEqualizerDialog by remember { mutableStateOf(false) }
     var showTempoPitchDialog by remember { mutableStateOf(false) }
     var detailsTrack by remember { mutableStateOf<Track?>(null) }
-    var selectedAlbum by remember { mutableStateOf<AlbumCollection?>(null) }
 
     var askedNotificationPermission by rememberSaveable { mutableStateOf(false) }
 
@@ -487,7 +500,11 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                 ) {
                     NavHost(
                         navController = navController,
-                        startDestination = AmusicRoute.Home
+                        startDestination = AmusicRoute.Home,
+                        enterTransition = { fadeIn(animationSpec = tween(180)) },
+                        exitTransition = { fadeOut(animationSpec = tween(140)) },
+                        popEnterTransition = { fadeIn(animationSpec = tween(180)) },
+                        popExitTransition = { fadeOut(animationSpec = tween(140)) }
                     ) {
                         composable<AmusicRoute.Home> {
                             val selectedMood by viewModel.selectedMood.collectAsStateWithLifecycle()
@@ -506,6 +523,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                             }
                             val customFlashCardTracks by viewModel.customFlashCardTracks.collectAsStateWithLifecycle()
                             val similarShelves by viewModel.similarShelves.collectAsStateWithLifecycle()
+                            val isSyncingAlbums by viewModel.isSyncingAlbums.collectAsStateWithLifecycle()
                             val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
 
                             HomeScreen(
@@ -521,7 +539,9 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 personalizedSubtitle = personalizedSubtitle,
                                 autoTasteBadge = autoTasteBadge,
                                 savedAlbumIds = savedAlbumKeys,
+                                isSyncingAlbums = isSyncingAlbums,
                                 onToggleSaveAlbum = viewModel::toggleSaveAlbum,
+                                onOpenAlbum = viewModel::openAlbum,
                                 customFlashCardTracks = customFlashCardTracks,
                                 similarShelves = similarShelves,
                                 currentTrackId = currentTrackId,
@@ -554,7 +574,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onShufflePlay = { tracks ->
                                     ensureNotificationPermission()
                                     viewModel.shufflePlayAll(tracks)
-                                }
+                                },
+                                isGeneratingVoiceQueue = isGeneratingVoiceQueue,
+                                onVoiceAiQueue = { spoken ->
+                                    ensureNotificationPermission()
+                                    viewModel.generateAndPlayVoiceAiQueue(spoken)
+                                },
+                                onShowMessage = viewModel::showMessage
                             )
                         }
 
@@ -579,7 +605,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onClearRecentSearches = viewModel::clearRecentSearches,
                                 onPlayTrack = { track, queue ->
                                     ensureNotificationPermission()
-                                    viewModel.playTrack(track, queue)
+                                    viewModel.playFromSearch(track, queue)
+                                },
+                                onPlayAll = { tracks ->
+                                    ensureNotificationPermission()
+                                    tracks.firstOrNull()?.let { first ->
+                                        viewModel.playTrack(first, tracks, preserveExplicitQueue = true)
+                                    }
                                 },
                                 onAddToQueue = viewModel::addToQueue,
                                 onShufflePlay = { tracks ->
@@ -591,8 +623,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     optionsPlaylistId = null
                                     optionsTrack = track
                                 },
-                                onOpenAlbum = { selectedAlbum = it },
-                                onShowMessage = viewModel::showMessage
+                                onOpenAlbum = viewModel::openAlbum,
+                                onShowMessage = viewModel::showMessage,
+                                isGeneratingVoiceQueue = isGeneratingVoiceQueue,
+                                onVoiceAiQueue = { spoken ->
+                                    ensureNotificationPermission()
+                                    viewModel.generateAndPlayVoiceAiQueue(spoken)
+                                }
                             )
                         }
 
@@ -619,7 +656,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     optionsTrack = track
                                 },
                                 onAnalyzeCurrentSongDna = { track -> openSongDna(track) },
-                                onOpenAlbum = { selectedAlbum = it }
+                                onOpenAlbum = viewModel::openAlbum,
+                                isGeneratingVoiceQueue = isGeneratingVoiceQueue,
+                                onVoiceAiQueue = { spoken ->
+                                    ensureNotificationPermission()
+                                    viewModel.generateAndPlayVoiceAiQueue(spoken)
+                                },
+                                onShowMessage = viewModel::showMessage
                             )
                         }
 
@@ -656,6 +699,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     )
                                 },
                                 onToggleSaveAlbum = viewModel::toggleSaveAlbum,
+                                onOpenAlbum = viewModel::openAlbum,
                                 onOpenWrapped = { navController.navigate(AmusicRoute.Wrapped) },
                                 onPlayTrack = { track, queue ->
                                     ensureNotificationPermission()
@@ -678,6 +722,8 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
 
                         composable<AmusicRoute.Settings> {
                             val adminUpdateConfig by viewModel.adminUpdateConfig.collectAsStateWithLifecycle()
+                            val spotifyProfile by viewModel.spotifyProfile.collectAsStateWithLifecycle()
+                            val isSyncingSpotify by viewModel.isSyncingSpotify.collectAsStateWithLifecycle()
                             val sleepTimer by remember(viewModel) {
                                 viewModel.playerState.map { it.activeSleepTimer }.distinctUntilChanged()
                             }.collectAsStateWithLifecycle(initialValue = com.example.model.SleepTimerOption.OFF)
@@ -707,7 +753,20 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onOpenWebsite = { openWebsite() },
                                 onSaveAdminUpdateConfig = viewModel::saveAdminUpdateConfig,
                                 onPreviewUpdateCard = viewModel::previewUpdateCard,
-                                onCheckRemoteUpdate = viewModel::checkRemoteUpdate
+                                onCheckRemoteUpdate = viewModel::checkRemoteUpdate,
+                                spotifyProfile = spotifyProfile,
+                                isSyncingSpotify = isSyncingSpotify,
+                                onStartSpotifyOAuth = { customClientId ->
+                                    val authUrl = viewModel.buildSpotifyAuthUrl(customClientId)
+                                    if (authUrl != null) {
+                                        openWebsite(authUrl)
+                                    } else {
+                                        viewModel.showMessage("Enter a Spotify App Client ID or configure SPOTIFY_CLIENT_ID in Secrets.")
+                                    }
+                                },
+                                onSyncSpotifyUrl = viewModel::syncSpotifyPublicUrl,
+                                onRefreshSpotifySync = viewModel::refreshSpotifySync,
+                                onDisconnectSpotify = viewModel::disconnectSpotify
                             )
                         }
 
@@ -769,7 +828,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                 onBack = { navController.popBackStack() },
                                 onPlayTrack = { track, queue ->
                                     ensureNotificationPermission()
-                                    viewModel.playTrack(track, queue)
+                                    viewModel.playTrack(track, queue, preserveExplicitQueue = true)
                                 },
                                 onAddToQueue = viewModel::addToQueue,
                                 onShufflePlay = { tracks ->
@@ -798,7 +857,7 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                                     onBack = { navController.popBackStack() },
                                     onPlayTrack = { track, queue ->
                                         ensureNotificationPermission()
-                                        viewModel.playTrack(track, queue)
+                                        viewModel.playTrack(track, queue, preserveExplicitQueue = true)
                                     },
                                     onAddToQueue = viewModel::addToQueue,
                                     onShufflePlay = { tracks ->
@@ -1145,14 +1204,15 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         )
     }
 
-    selectedAlbum?.let { album ->
+    val activeAlbumDetail by viewModel.activeAlbumDetail.collectAsStateWithLifecycle()
+    val isLoadingAlbumTracks by viewModel.isLoadingAlbumTracks.collectAsStateWithLifecycle()
+    activeAlbumDetail?.let { album ->
         val savedAlbums by viewModel.savedAlbums.collectAsStateWithLifecycle()
         val savedAlbumKeys = remember(savedAlbums) {
             savedAlbums.flatMap { listOf(it.id, it.title.trim().lowercase()) }.toSet()
         }
         val isSaved = album.id in savedAlbumKeys || album.title.trim().lowercase() in savedAlbumKeys
         val downloadingIds by viewModel.downloadingTrackIds.collectAsStateWithLifecycle()
-        val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
 
         AlbumDetailSheet(
             album = album,
@@ -1160,11 +1220,12 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
             isPlaying = isPlaying,
             downloadingIds = downloadingIds,
             isSaved = isSaved,
+            isLoadingTracks = isLoadingAlbumTracks,
             onToggleSaveAlbum = viewModel::toggleSaveAlbum,
-            onDismiss = { selectedAlbum = null },
+            onDismiss = viewModel::dismissAlbum,
             onPlayTrack = { track, queue ->
                 ensureNotificationPermission()
-                viewModel.playTrack(track, queue)
+                viewModel.playTrack(track, queue, preserveExplicitQueue = true)
             },
             onShufflePlay = { tracks ->
                 ensureNotificationPermission()
@@ -1179,12 +1240,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
         )
     }
 
-    // TinyFish AI Song DNA Dialog
+    // TinyFish AI Song DNA Sheet
     showSongDnaTrack?.let { dnaTrack ->
         val songDnaState by viewModel.songDnaState.collectAsStateWithLifecycle()
-        SongDnaDialog(
+        SongDnaSheet(
             track = dnaTrack,
             state = songDnaState,
+            isSeedFavorite = dnaTrack.id in favoriteIds,
             onRetry = { viewModel.loadSongDna(dnaTrack) },
             onPlaySimilar = { similar, queue ->
                 ensureNotificationPermission()
@@ -1192,6 +1254,13 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
                 showSongDnaTrack = null
                 viewModel.resetSongDna()
             },
+            onAddToQueue = viewModel::addToQueue,
+            onToggleFavorite = viewModel::toggleFavorite,
+            onStartAiRadio = { seed ->
+                ensureNotificationPermission()
+                viewModel.startAiRadio(seed)
+            },
+            onPlayNext = viewModel::playNext,
             onDismiss = {
                 showSongDnaTrack = null
                 viewModel.resetSongDna()
@@ -1289,20 +1358,45 @@ private fun AmusicAppRoot(viewModel: AmusicViewModel) {
     detailsTrack?.let { infoTrack ->
         AlertDialog(
             onDismissRequest = { detailsTrack = null },
-            title = { Text("Song Details") },
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    ArtworkImage(
+                        artworkUrl = infoTrack.artworkUrl,
+                        contentDescription = infoTrack.title,
+                        modifier = Modifier.size(48.dp),
+                        cornerRadius = 10.dp,
+                        maxSizePx = 160
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Song Details",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                        Text(
+                            text = infoTrack.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    DetailLine("Title", infoTrack.title)
-                    DetailLine("Artist", infoTrack.artist)
-                    if (infoTrack.album.isNotBlank()) DetailLine("Album", infoTrack.album)
-                    DetailLine("Genre", infoTrack.genre)
-                    if (infoTrack.durationSec > 0) DetailLine("Duration", formatDurationSec(infoTrack.durationSec))
-                    DetailLine("Source", infoTrack.source.label)
-                    DetailLine("Offline", if (infoTrack.isDownloaded) "Saved to device cache" else "Streaming")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SongMetadataRow("Artist", infoTrack.artist)
+                    if (infoTrack.album.isNotBlank()) SongMetadataRow("Album", infoTrack.album)
+                    SongMetadataRow("Genre", infoTrack.genre)
+                    if (infoTrack.durationSec > 0) SongMetadataRow("Duration", formatDurationSec(infoTrack.durationSec))
+                    SongMetadataRow("Source", infoTrack.source.label)
+                    SongMetadataRow("Storage", if (infoTrack.isDownloaded) "Saved offline on device" else "Cloud HD stream")
                 }
             },
             confirmButton = {
-                TextButton(onClick = { detailsTrack = null }) { Text("Close") }
+                Button(onClick = { detailsTrack = null }, shape = CircleShape) { Text("Close") }
             }
         )
     }
@@ -1465,9 +1559,11 @@ private fun ExpandedPlayerOverlay(
             onMoveQueueItem = viewModel::moveQueueItem,
             onClearUpcomingQueue = viewModel::clearUpcomingQueue,
             onShuffleUpcomingQueue = viewModel::shuffleUpcomingQueue,
+            onFillAiQueue = viewModel::fillQueueTo25WithAi,
             onSaveQueueAsPlaylist = { playlistName ->
                 viewModel.saveQueueAsPlaylist(playlistName, playerState.queue)
             },
+            onToggleAutoQueue = viewModel::setAutoCreateQueue,
             onRetryLyrics = viewModel::fetchLyricsForTrack,
             onTranslateLyrics = viewModel::translateCurrentLyrics,
             onClearTranslation = viewModel::clearTranslation
@@ -1482,11 +1578,24 @@ private fun EchoFloatingBottomNav(
     onSelectItem: (TopNavItem) -> Unit,
     onOpenMore: () -> Unit
 ) {
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-        tonalElevation = 4.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        tonalElevation = 8.dp,
+        shadowElevation = 14.dp,
+        border = BorderStroke(
+            width = 1.dp,
+            brush = Brush.horizontalGradient(
+                listOf(
+                    Color.White.copy(alpha = 0.16f),
+                    primaryColor.copy(alpha = 0.36f),
+                    tertiaryColor.copy(alpha = 0.24f),
+                    Color.White.copy(alpha = 0.12f)
+                )
+            )
+        ),
         modifier = Modifier
             .widthIn(max = 420.dp)
             .fillMaxWidth()
@@ -1505,25 +1614,35 @@ private fun EchoFloatingBottomNav(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(CircleShape)
                         .background(
-                            if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                            else Color.Transparent
+                            if (selected) {
+                                Brush.horizontalGradient(
+                                    listOf(
+                                        primaryColor.copy(alpha = 0.24f),
+                                        tertiaryColor.copy(alpha = 0.18f)
+                                    )
+                                )
+                            } else {
+                                Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent))
+                            }
                         )
                         .clickable { onSelectItem(item) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                         .testTag(item.testTag)
                 ) {
                     Icon(
                         imageVector = if (selected) item.selectedIcon else item.unselectedIcon,
                         contentDescription = item.label,
-                        tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
                     Text(
                         text = item.label,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                        ),
+                        color = if (selected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                 }
@@ -1531,9 +1650,9 @@ private fun EchoFloatingBottomNav(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(CircleShape)
                     .clickable(onClick = onOpenMore)
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    .padding(horizontal = 14.dp, vertical = 6.dp)
                     .testTag("nav_more")
             ) {
                 Icon(
@@ -1587,140 +1706,34 @@ private fun MoreSheetItem(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SongDnaDialog(
-    track: Track,
-    state: SongDnaUiState,
-    onRetry: () -> Unit,
-    onPlaySimilar: (Track, List<Track>) -> Unit,
-    onDismiss: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Song DNA · ${track.title}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            when (state) {
-                SongDnaUiState.Idle, SongDnaUiState.Loading -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 28.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            CircularProgressIndicator()
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text("TinyFish AI is analyzing musical DNA…", style = MaterialTheme.typography.bodyMedium)
-                        }
-                    }
-                }
-
-                is SongDnaUiState.Error -> {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(state.message, color = MaterialTheme.colorScheme.error)
-                        Button(onClick = onRetry) { Text("Retry") }
-                    }
-                }
-
-                is SongDnaUiState.Success -> {
-                    LazyColumn(
-                        modifier = Modifier.height(320.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        item {
-                            Text(state.result.vibeSummary, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(modifier = Modifier.height(8.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                state.result.moodTags.forEach { tag ->
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = tag,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
-                            DetailLine("Elements", state.result.musicalElements)
-                            DetailLine("Best Moment", state.result.bestMoment)
-                            if (state.similarTracks.isNotEmpty()) {
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = "SIMILAR PLAYABLE TRACKS",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        items(state.similarTracks, key = { "dna_${it.id}" }) { sim ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { onPlaySimilar(sim, state.similarTracks) }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    ArtworkImage(
-                                        artworkUrl = sim.artworkUrl,
-                                        contentDescription = sim.title,
-                                        modifier = Modifier.size(38.dp),
-                                        cornerRadius = 8.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(sim.title, style = MaterialTheme.typography.titleSmall, maxLines = 1)
-                                        Text(
-                                            sim.artist,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 1
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = Icons.Filled.PlayArrow,
-                                        contentDescription = "Play ${sim.title}",
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
+private fun SongMetadataRow(label: String, value: String) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
         }
-    )
-}
-
-@Composable
-private fun DetailLine(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = "$label: ",
-            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.primary
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface
-        )
     }
 }
 
